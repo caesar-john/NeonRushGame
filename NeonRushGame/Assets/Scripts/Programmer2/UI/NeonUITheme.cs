@@ -350,7 +350,7 @@ public class NeonUITheme : MonoBehaviour
         if (hud == null) return;
         if (hud.Find("__NeonHUDBar") != null) return;
 
-        // ===================== HUD BAR =====================
+        // ===================== TOP GRADIENT BACKDROP =====================
         GameObject barObject = new GameObject("__NeonHUDBar", typeof(RectTransform), typeof(Image));
         barObject.transform.SetParent(hud, false);
         barObject.transform.SetAsFirstSibling();
@@ -360,121 +360,485 @@ public class NeonUITheme : MonoBehaviour
         barRect.anchorMax = new Vector2(1f, 1f);
         barRect.pivot = new Vector2(0.5f, 1f);
         barRect.anchoredPosition = Vector2.zero;
-        barRect.sizeDelta = new Vector2(0f, 154f);
+        barRect.sizeDelta = new Vector2(0f, 134f);
 
         Image bar = barObject.GetComponent<Image>();
         bar.sprite = NeonUISprites.GradientTop;
         bar.type = Image.Type.Simple;
-        bar.color = new Color(0.008f, 0.016f, 0.042f, 0.93f);
+        bar.color = new Color(0.008f, 0.015f, 0.042f, 0.88f);
         bar.raycastTarget = false;
 
-        // ===================== HUD LINE =====================
+        // Subtle glowing bottom hairline
         GameObject lineObject = new GameObject("__NeonHUDLine", typeof(RectTransform), typeof(Image));
         lineObject.transform.SetParent(barObject.transform, false);
 
         RectTransform lineRect = lineObject.GetComponent<RectTransform>();
-        lineRect.anchorMin = new Vector2(0f, 0f);
-        lineRect.anchorMax = new Vector2(1f, 0f);
+        lineRect.anchorMin = new Vector2(0.02f, 0f);
+        lineRect.anchorMax = new Vector2(0.98f, 0f);
         lineRect.pivot = new Vector2(0.5f, 0f);
-        lineRect.anchoredPosition = Vector2.zero;
-        lineRect.sizeDelta = new Vector2(0f, 2f);
+        lineRect.anchoredPosition = new Vector2(0f, 2f);
+        lineRect.sizeDelta = new Vector2(0f, 1.5f);
 
         Image line = lineObject.GetComponent<Image>();
-        line.color = new Color(Cyan.r, Cyan.g, Cyan.b, 0.5f);
+        line.color = new Color(Cyan.r, Cyan.g, Cyan.b, 0.38f);
         line.raycastTarget = false;
 
-        // ===================== SCORE =====================
-        AddHudChip(
-            hud,
-            "ScoreText",
-            new Vector2(0f, 1f),
-            new Vector2(0f, 1f),
-            new Vector2(24f, -14f),
-            new Vector2(20f, 86f),
-            Cyan,
-            1,
-            170f
-        );
+        TMP_FontAsset sharedFont = ResolveHudFont(hud);
 
-        // ===================== TOP SCORE =====================
-        AddHudChip(
-            hud,
-            "TopScoreText",
-            new Vector2(0f, 1f),
-            new Vector2(0f, 1f),
-            new Vector2(390f, -14f),
-            new Vector2(220f, 86f),
-            Gold,
-            2,
-            170f
-        );
+        // ===================== LEFT CLUSTER (SCORE + BEST) =====================
+        GameObject leftGroup = CreateHudCluster(hud, "__NeonHudLeft", new Vector2(0f, 1f), new Vector2(28f, -18f), TextAnchor.UpperLeft, 14f);
 
-        // ===================== DISTANCE =====================
-        AddHudChip(
-            hud,
-            "DistanceText",
-            new Vector2(0.5f, 1f),
-            new Vector2(0.5f, 1f),
-            new Vector2(0f, -14f),
-            new Vector2(160f, 86f),
-            Cyan,
-            3,
-            150f
-        );
+        NeonHudCardFlash scoreFlash;
+        BuildStatCard(leftGroup.transform, "__NeonCard_Score", "SCORE", hud.Find("ScoreText"), NeonUISprites.BoltIcon, Cyan, sharedFont, 215f, 80f, out scoreFlash);
 
-        // ===================== COIN =====================
-        AddHudChip(
-            hud,
-            "CoinText",
-            new Vector2(1f, 1f),
-            new Vector2(1f, 1f),
-            new Vector2(-24f, -14f),
-            new Vector2(240f, 86f),
-            Gold,
-            4,
-            170f
-        );
+        NeonHudCardFlash bestFlash;
+        BuildStatCard(leftGroup.transform, "__NeonCard_Best", "BEST", hud.Find("TopScoreText"), NeonUISprites.StarIcon, Gold, sharedFont, 195f, 80f, out bestFlash);
+
+        // ===================== CENTER POD (DISTANCE + SPEED GAUGE) =====================
+        RectTransform speedFillRect;
+        Image speedFillImage;
+        TMP_Text speedLabel;
+        BuildDistanceSpeedPod(hud, hud.Find("DistanceText"), sharedFont, out speedFillRect, out speedFillImage, out speedLabel);
+
+        CanvasGroup newBestGroup;
+        RectTransform newBestRect;
+        BuildNewRecordBadge(hud, sharedFont, out newBestGroup, out newBestRect);
+
+        // ===================== RIGHT CLUSTER (COINS + PAUSE) =====================
+        GameObject rightGroup = CreateHudCluster(hud, "__NeonHudRight", new Vector2(1f, 1f), new Vector2(-28f, -18f), TextAnchor.UpperRight, 14f);
+
+        NeonHudCardFlash coinFlash;
+        BuildStatCard(rightGroup.transform, "__NeonCard_Coins", "COINS", hud.Find("CoinText"), NeonUISprites.CoinIcon, Gold, sharedFont, 185f, 80f, out coinFlash);
+
+        BuildHudPauseButton(rightGroup.transform, parent, sharedFont);
+
+        // Enable clean compact number formatting on HUDController
+        HUDController hudController = parent.GetComponentInChildren<HUDController>(true);
+        if (hudController != null) hudController.SetCompactHudMode(true);
+
+        // Wire live speed & feedback telemetry
+        NeonHudLiveController live = hud.gameObject.GetComponent<NeonHudLiveController>();
+        if (live == null) live = hud.gameObject.AddComponent<NeonHudLiveController>();
+        live.speedFillRect = speedFillRect;
+        live.speedFillImage = speedFillImage;
+        live.speedLabel = speedLabel;
+        live.coinCardFlash = coinFlash;
+        live.bestCardFlash = bestFlash;
+        live.newBestGroup = newBestGroup;
+        live.newBestRect = newBestRect;
     }
 
-    private static void AddHudChip(Transform hud, string textName, Vector2 anchor, Vector2 pivot, Vector2 position, Vector2 size, Color accent, int siblingIndex, float minWidth)
+    private static TMP_FontAsset ResolveHudFont(Transform hud)
     {
-        if (hud.Find("__NeonChip_" + textName) != null) return;
+        TMP_Text sample = hud.GetComponentInChildren<TMP_Text>(true);
+        return sample != null ? sample.font : TMP_Settings.defaultFontAsset;
+    }
 
-        GameObject chipObject = new GameObject("__NeonChip_" + textName, typeof(RectTransform), typeof(Image));
-        chipObject.transform.SetParent(hud, false);
+    private static GameObject CreateHudCluster(Transform hud, string name, Vector2 anchor, Vector2 anchoredPos, TextAnchor alignment, float spacing)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
+        go.transform.SetParent(hud, false);
 
-        RectTransform chipRect = chipObject.GetComponent<RectTransform>();
-        chipRect.anchorMin = anchor;
-        chipRect.anchorMax = anchor;
-        chipRect.pivot = pivot;
-        chipRect.anchoredPosition = position;
-        chipRect.sizeDelta = size;
-        chipObject.transform.SetSiblingIndex(siblingIndex);
+        RectTransform rect = go.GetComponent<RectTransform>();
+        rect.anchorMin = anchor;
+        rect.anchorMax = anchor;
+        rect.pivot = anchor;
+        rect.anchoredPosition = anchoredPos;
 
-        Image fill = chipObject.GetComponent<Image>();
+        HorizontalLayoutGroup layout = go.GetComponent<HorizontalLayoutGroup>();
+        layout.spacing = spacing;
+        layout.childAlignment = alignment;
+        layout.childControlWidth = true;
+        layout.childControlHeight = true;
+        layout.childForceExpandWidth = false;
+        layout.childForceExpandHeight = false;
+
+        ContentSizeFitter fitter = go.GetComponent<ContentSizeFitter>();
+        fitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        return go;
+    }
+
+    private static void BuildStatCard(
+        Transform parent,
+        string cardName,
+        string labelTitle,
+        Transform valueTextTransform,
+        Sprite iconSprite,
+        Color accent,
+        TMP_FontAsset font,
+        float minWidth,
+        float height,
+        out NeonHudCardFlash cardFlash)
+    {
+        cardFlash = null;
+        if (valueTextTransform == null) return;
+
+        GameObject card = new GameObject(cardName, typeof(RectTransform), typeof(Image), typeof(LayoutElement), typeof(HorizontalLayoutGroup));
+        card.transform.SetParent(parent, false);
+
+        LayoutElement cardLe = card.GetComponent<LayoutElement>();
+        cardLe.minWidth = minWidth;
+        cardLe.preferredHeight = height;
+
+        Image fill = card.GetComponent<Image>();
         fill.sprite = NeonUISprites.ButtonFill;
         fill.type = Image.Type.Sliced;
-        fill.color = new Color(0.025f, 0.045f, 0.09f, 0.62f);
+        fill.color = new Color(0.022f, 0.042f, 0.095f, 0.80f);
         fill.raycastTarget = false;
 
-        GameObject borderObject = new GameObject("Border", typeof(RectTransform), typeof(Image));
-        borderObject.transform.SetParent(chipObject.transform, false);
-        Stretch(borderObject.GetComponent<RectTransform>(), -1.5f);
+        HorizontalLayoutGroup hLayout = card.GetComponent<HorizontalLayoutGroup>();
+        hLayout.padding = new RectOffset(18, 22, 10, 10);
+        hLayout.spacing = 12f;
+        hLayout.childAlignment = TextAnchor.MiddleLeft;
+        hLayout.childControlWidth = true;
+        hLayout.childControlHeight = true;
+        hLayout.childForceExpandWidth = false;
+        hLayout.childForceExpandHeight = false;
 
-        Image border = borderObject.GetComponent<Image>();
+        // Border (ignored by layout)
+        GameObject borderObj = new GameObject("Border", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+        borderObj.transform.SetParent(card.transform, false);
+        borderObj.GetComponent<LayoutElement>().ignoreLayout = true;
+        Stretch(borderObj.GetComponent<RectTransform>(), -1.5f);
+        Image border = borderObj.GetComponent<Image>();
         border.sprite = NeonUISprites.ButtonOutline;
         border.type = Image.Type.Sliced;
-        border.color = new Color(accent.r, accent.g, accent.b, 0.5f);
+        Color baseBorderColor = new Color(accent.r, accent.g, accent.b, 0.58f);
+        border.color = baseBorderColor;
         border.raycastTarget = false;
 
-        Transform textTransform = hud.Find(textName);
-        if (textTransform != null)
+        // Left glowing accent strip (ignored by layout)
+        GameObject stripObj = new GameObject("AccentBar", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+        stripObj.transform.SetParent(card.transform, false);
+        stripObj.GetComponent<LayoutElement>().ignoreLayout = true;
+        RectTransform stripRect = stripObj.GetComponent<RectTransform>();
+        stripRect.anchorMin = new Vector2(0f, 0.5f);
+        stripRect.anchorMax = new Vector2(0f, 0.5f);
+        stripRect.pivot = new Vector2(0f, 0.5f);
+        stripRect.anchoredPosition = new Vector2(7f, 0f);
+        stripRect.sizeDelta = new Vector2(3.5f, height - 28f);
+        Image stripImg = stripObj.GetComponent<Image>();
+        stripImg.color = accent;
+        stripImg.raycastTarget = false;
+
+        // Icon
+        if (iconSprite != null)
         {
-            NeonHudChip follower = chipObject.AddComponent<NeonHudChip>();
-            follower.text = textTransform.GetComponent<TMP_Text>();
-            follower.padding = 52f;
-            follower.minWidth = minWidth;
+            GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            iconObj.transform.SetParent(card.transform, false);
+            LayoutElement iconLe = iconObj.GetComponent<LayoutElement>();
+            iconLe.preferredWidth = 30f;
+            iconLe.preferredHeight = 30f;
+            iconLe.minWidth = 30f;
+            iconLe.minHeight = 30f;
+            Image iconImg = iconObj.GetComponent<Image>();
+            iconImg.sprite = iconSprite;
+            iconImg.color = accent;
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
         }
+
+        // Text stack (small micro-label on top + big numeric value underneath)
+        GameObject stack = new GameObject("TextStack", typeof(RectTransform), typeof(VerticalLayoutGroup));
+        stack.transform.SetParent(card.transform, false);
+        VerticalLayoutGroup vLayout = stack.GetComponent<VerticalLayoutGroup>();
+        vLayout.spacing = 1f;
+        vLayout.childAlignment = TextAnchor.MiddleLeft;
+        vLayout.childControlWidth = true;
+        vLayout.childControlHeight = true;
+        vLayout.childForceExpandWidth = false;
+        vLayout.childForceExpandHeight = false;
+
+        GameObject labelObj = new GameObject("__Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+        labelObj.transform.SetParent(stack.transform, false);
+        TextMeshProUGUI label = labelObj.GetComponent<TextMeshProUGUI>();
+        if (font != null) label.font = font;
+        label.text = labelTitle;
+        label.fontSize = 13f;
+        label.fontStyle = FontStyles.Bold;
+        label.characterSpacing = 5f;
+        label.alignment = TextAlignmentOptions.Left;
+        label.color = new Color(accent.r * 0.85f + 0.15f, accent.g * 0.85f + 0.15f, accent.b * 0.85f + 0.15f, 0.78f);
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.raycastTarget = false;
+
+        // Reparent existing HUD TMP_Text cleanly inside the stack
+        valueTextTransform.SetParent(stack.transform, false);
+        RectTransform valueRect = valueTextTransform as RectTransform;
+        if (valueRect != null)
+        {
+            valueRect.localScale = Vector3.one;
+            valueRect.anchoredPosition = Vector2.zero;
+        }
+
+        TMP_Text valueText = valueTextTransform.GetComponent<TMP_Text>();
+        if (valueText != null)
+        {
+            valueText.fontSize = 30f;
+            valueText.fontStyle = FontStyles.Bold;
+            valueText.characterSpacing = 1.5f;
+            valueText.alignment = TextAlignmentOptions.Left;
+            valueText.textWrappingMode = TextWrappingModes.NoWrap;
+            valueText.raycastTarget = false;
+        }
+
+        cardFlash = card.AddComponent<NeonHudCardFlash>();
+        cardFlash.border = border;
+        cardFlash.baseColor = baseBorderColor;
+        cardFlash.flashColor = Color.Lerp(accent, Color.white, 0.45f);
+    }
+
+    private static void BuildDistanceSpeedPod(
+        Transform hud,
+        Transform distanceTransform,
+        TMP_FontAsset font,
+        out RectTransform speedFillRect,
+        out Image speedFillImage,
+        out TMP_Text speedLabel)
+    {
+        speedFillRect = null;
+        speedFillImage = null;
+        speedLabel = null;
+
+        GameObject pod = new GameObject("__NeonHudCenterPod", typeof(RectTransform), typeof(Image));
+        pod.transform.SetParent(hud, false);
+
+        RectTransform podRect = pod.GetComponent<RectTransform>();
+        podRect.anchorMin = new Vector2(0.5f, 1f);
+        podRect.anchorMax = new Vector2(0.5f, 1f);
+        podRect.pivot = new Vector2(0.5f, 1f);
+        podRect.anchoredPosition = new Vector2(0f, -18f);
+        podRect.sizeDelta = new Vector2(256f, 84f);
+
+        Image fill = pod.GetComponent<Image>();
+        fill.sprite = NeonUISprites.ButtonFill;
+        fill.type = Image.Type.Sliced;
+        fill.color = new Color(0.02f, 0.038f, 0.09f, 0.84f);
+        fill.raycastTarget = false;
+
+        GameObject borderObj = new GameObject("Border", typeof(RectTransform), typeof(Image));
+        borderObj.transform.SetParent(pod.transform, false);
+        Stretch(borderObj.GetComponent<RectTransform>(), -1.5f);
+        Image border = borderObj.GetComponent<Image>();
+        border.sprite = NeonUISprites.ButtonOutline;
+        border.type = Image.Type.Sliced;
+        border.color = new Color(Cyan.r, Cyan.g, Cyan.b, 0.65f);
+        border.raycastTarget = false;
+
+        // Top highlight bar
+        GameObject topAccent = new GameObject("TopAccent", typeof(RectTransform), typeof(Image));
+        topAccent.transform.SetParent(pod.transform, false);
+        RectTransform taRect = topAccent.GetComponent<RectTransform>();
+        taRect.anchorMin = new Vector2(0.5f, 1f);
+        taRect.anchorMax = new Vector2(0.5f, 1f);
+        taRect.pivot = new Vector2(0.5f, 1f);
+        taRect.anchoredPosition = new Vector2(0f, 1f);
+        taRect.sizeDelta = new Vector2(110f, 2.5f);
+        Image taImg = topAccent.GetComponent<Image>();
+        taImg.color = Cyan;
+        taImg.raycastTarget = false;
+
+        if (distanceTransform != null)
+        {
+            distanceTransform.SetParent(pod.transform, false);
+            RectTransform dRect = distanceTransform as RectTransform;
+            if (dRect != null)
+            {
+                dRect.anchorMin = new Vector2(0f, 1f);
+                dRect.anchorMax = new Vector2(1f, 1f);
+                dRect.pivot = new Vector2(0.5f, 1f);
+                dRect.anchoredPosition = new Vector2(0f, -8f);
+                dRect.sizeDelta = new Vector2(-24f, 40f);
+                dRect.localScale = Vector3.one;
+            }
+
+            TMP_Text dText = distanceTransform.GetComponent<TMP_Text>();
+            if (dText != null)
+            {
+                dText.fontSize = 31f;
+                dText.fontStyle = FontStyles.Bold;
+                dText.characterSpacing = 2f;
+                dText.alignment = TextAlignmentOptions.Center;
+                dText.color = TextMain;
+                dText.textWrappingMode = TextWrappingModes.NoWrap;
+                dText.raycastTarget = false;
+            }
+        }
+
+        // Speed meter row at the bottom of the center pod
+        GameObject spdTextObj = new GameObject("__SpeedLabel", typeof(RectTransform), typeof(TextMeshProUGUI));
+        spdTextObj.transform.SetParent(pod.transform, false);
+        RectTransform spdTextRect = spdTextObj.GetComponent<RectTransform>();
+        spdTextRect.anchorMin = new Vector2(0f, 0f);
+        spdTextRect.anchorMax = new Vector2(0f, 0f);
+        spdTextRect.pivot = new Vector2(0f, 0f);
+        spdTextRect.anchoredPosition = new Vector2(18f, 11f);
+        spdTextRect.sizeDelta = new Vector2(92f, 18f);
+
+        TextMeshProUGUI spdTmp = spdTextObj.GetComponent<TextMeshProUGUI>();
+        if (font != null) spdTmp.font = font;
+        spdTmp.text = "SPD  1.0x";
+        spdTmp.fontSize = 12f;
+        spdTmp.fontStyle = FontStyles.Bold;
+        spdTmp.characterSpacing = 2f;
+        spdTmp.alignment = TextAlignmentOptions.Left;
+        spdTmp.color = Muted;
+        spdTmp.textWrappingMode = TextWrappingModes.NoWrap;
+        spdTmp.raycastTarget = false;
+        speedLabel = spdTmp;
+
+        // Track background
+        GameObject trackObj = new GameObject("__SpeedTrack", typeof(RectTransform), typeof(Image));
+        trackObj.transform.SetParent(pod.transform, false);
+        RectTransform trackRect = trackObj.GetComponent<RectTransform>();
+        trackRect.anchorMin = new Vector2(0f, 0f);
+        trackRect.anchorMax = new Vector2(1f, 0f);
+        trackRect.pivot = new Vector2(0.5f, 0.5f);
+        trackRect.offsetMin = new Vector2(112f, 14f);
+        trackRect.offsetMax = new Vector2(-18f, 23f);
+
+        Image trackImg = trackObj.GetComponent<Image>();
+        trackImg.sprite = NeonUISprites.PillFill;
+        trackImg.type = Image.Type.Sliced;
+        trackImg.color = new Color(0.10f, 0.20f, 0.34f, 0.95f);
+        trackImg.raycastTarget = false;
+
+        // Dynamic fill bar
+        GameObject fillObj = new GameObject("__SpeedFill", typeof(RectTransform), typeof(Image));
+        fillObj.transform.SetParent(trackObj.transform, false);
+        speedFillRect = fillObj.GetComponent<RectTransform>();
+        speedFillRect.anchorMin = Vector2.zero;
+        speedFillRect.anchorMax = new Vector2(0.22f, 1f);
+        speedFillRect.offsetMin = Vector2.zero;
+        speedFillRect.offsetMax = Vector2.zero;
+
+        speedFillImage = fillObj.GetComponent<Image>();
+        speedFillImage.sprite = NeonUISprites.PillFill;
+        speedFillImage.type = Image.Type.Simple;
+        speedFillImage.color = Cyan;
+        speedFillImage.raycastTarget = false;
+    }
+
+    private static void BuildNewRecordBadge(Transform hud, TMP_FontAsset font, out CanvasGroup group, out RectTransform badgeRect)
+    {
+        GameObject badge = new GameObject("__NeonNewBestBadge", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+        badge.transform.SetParent(hud, false);
+
+        badgeRect = badge.GetComponent<RectTransform>();
+        badgeRect.anchorMin = new Vector2(0.5f, 1f);
+        badgeRect.anchorMax = new Vector2(0.5f, 1f);
+        badgeRect.pivot = new Vector2(0.5f, 1f);
+        badgeRect.anchoredPosition = new Vector2(0f, -112f);
+        badgeRect.sizeDelta = new Vector2(240f, 34f);
+
+        Image bg = badge.GetComponent<Image>();
+        bg.sprite = NeonUISprites.ButtonFill;
+        bg.type = Image.Type.Sliced;
+        bg.color = new Color(0.16f, 0.05f, 0.22f, 0.92f);
+        bg.raycastTarget = false;
+
+        GameObject borderObj = new GameObject("Border", typeof(RectTransform), typeof(Image));
+        borderObj.transform.SetParent(badge.transform, false);
+        Stretch(borderObj.GetComponent<RectTransform>(), -1.5f);
+        Image border = borderObj.GetComponent<Image>();
+        border.sprite = NeonUISprites.ButtonOutline;
+        border.type = Image.Type.Sliced;
+        border.color = Gold;
+        border.raycastTarget = false;
+
+        GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+        txtObj.transform.SetParent(badge.transform, false);
+        Stretch(txtObj.GetComponent<RectTransform>(), 0f);
+        TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
+        if (font != null) txt.font = font;
+        txt.text = "NEW RECORD!";
+        txt.fontSize = 15f;
+        txt.fontStyle = FontStyles.Bold;
+        txt.characterSpacing = 5f;
+        txt.alignment = TextAlignmentOptions.Center;
+        txt.color = Gold;
+        txt.raycastTarget = false;
+
+        group = badge.GetComponent<CanvasGroup>();
+        group.alpha = 0f;
+        group.blocksRaycasts = false;
+        group.interactable = false;
+    }
+
+    private static void BuildHudPauseButton(Transform parent, Transform canvasRoot, TMP_FontAsset font)
+    {
+        GameObject btnObj = new GameObject("__NeonPauseButton", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+        btnObj.transform.SetParent(parent, false);
+
+        LayoutElement le = btnObj.GetComponent<LayoutElement>();
+        le.preferredWidth = 76f;
+        le.preferredHeight = 80f;
+        le.minWidth = 76f;
+        le.minHeight = 80f;
+
+        Image bg = btnObj.GetComponent<Image>();
+        bg.sprite = NeonUISprites.ButtonFill;
+        bg.type = Image.Type.Sliced;
+        bg.color = new Color(0.03f, 0.055f, 0.12f, 0.84f);
+
+        GameObject borderObj = new GameObject("Border", typeof(RectTransform), typeof(Image));
+        borderObj.transform.SetParent(btnObj.transform, false);
+        Stretch(borderObj.GetComponent<RectTransform>(), -1.5f);
+        Image border = borderObj.GetComponent<Image>();
+        border.sprite = NeonUISprites.ButtonOutline;
+        border.type = Image.Type.Sliced;
+        border.color = new Color(Cyan.r, Cyan.g, Cyan.b, 0.6f);
+        border.raycastTarget = false;
+
+        GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+        iconObj.transform.SetParent(btnObj.transform, false);
+        RectTransform iconRect = iconObj.GetComponent<RectTransform>();
+        iconRect.anchorMin = new Vector2(0.5f, 0.5f);
+        iconRect.anchorMax = new Vector2(0.5f, 0.5f);
+        iconRect.pivot = new Vector2(0.5f, 0.5f);
+        iconRect.anchoredPosition = new Vector2(0f, 8f);
+        iconRect.sizeDelta = new Vector2(28f, 28f);
+        Image iconImg = iconObj.GetComponent<Image>();
+        iconImg.sprite = NeonUISprites.PauseIcon;
+        iconImg.color = TextMain;
+        iconImg.raycastTarget = false;
+
+        GameObject hintObj = new GameObject("Hint", typeof(RectTransform), typeof(TextMeshProUGUI));
+        hintObj.transform.SetParent(btnObj.transform, false);
+        RectTransform hintRect = hintObj.GetComponent<RectTransform>();
+        hintRect.anchorMin = new Vector2(0f, 0f);
+        hintRect.anchorMax = new Vector2(1f, 0f);
+        hintRect.pivot = new Vector2(0.5f, 0f);
+        hintRect.anchoredPosition = new Vector2(0f, 9f);
+        hintRect.sizeDelta = new Vector2(0f, 16f);
+        TextMeshProUGUI hint = hintObj.GetComponent<TextMeshProUGUI>();
+        if (font != null) hint.font = font;
+        hint.text = "ESC";
+        hint.fontSize = 11f;
+        hint.fontStyle = FontStyles.Bold;
+        hint.characterSpacing = 2.5f;
+        hint.alignment = TextAlignmentOptions.Center;
+        hint.color = Muted;
+        hint.raycastTarget = false;
+
+        Button button = btnObj.GetComponent<Button>();
+        button.targetGraphic = bg;
+        button.onClick.AddListener(() =>
+        {
+            UIManager ui = canvasRoot != null ? canvasRoot.GetComponentInChildren<UIManager>(true) : null;
+            if (ui != null) ui.PauseGame();
+            else if (GameManager.Instance != null) GameManager.Instance.Pause();
+        });
+
+        NeonButtonFX fx = btnObj.AddComponent<NeonButtonFX>();
+        fx.glow = border;
+        fx.label = hint;
+        fx.labelBase = Muted;
+        fx.labelHover = Cyan;
+        fx.baseColor = new Color(Cyan.r, Cyan.g, Cyan.b, 0.6f);
+        fx.hoverColor = Cyan;
     }
 
     // -------------------------------------------------------------- atmosphere
