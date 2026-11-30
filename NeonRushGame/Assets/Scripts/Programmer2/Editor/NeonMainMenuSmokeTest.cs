@@ -97,8 +97,8 @@ public static class NeonMainMenuSmokeTest
             if (label != null)
             {
                 Check(label.text.Contains(ExpectedBest.ToString()), "Best score tampil: '" + label.text + "'");
-                Check(label.rectTransform.parent != null && label.rectTransform.parent.name == "MenuPanel",
-                      "Label berada di MenuPanel");
+                Check(label.rectTransform.parent != null && label.rectTransform.parent.name == "Canvas",
+                      "Label berada di Canvas");
             }
         }
 

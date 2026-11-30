@@ -11,8 +11,8 @@ public class NeonMainMenuBestScore : MonoBehaviour
     private const string SceneName = "MainMenu";
     private const string BestScoreKey = "NeonRush_BestScore";
     private const string LabelName = "BestScoreText";
-    private const string MenuPanelName = "MenuPanel";
-    private const string TemplateName = "Subtitle";
+    private const string CanvasName = "Canvas";
+    private const string TemplateName = "Subtitle_Text";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -35,16 +35,16 @@ public class NeonMainMenuBestScore : MonoBehaviour
 
     private void Start()
     {
-        GameObject menuPanel = FindSceneObject(MenuPanelName);
-        if (menuPanel == null)
+        GameObject canvas = FindSceneObject(CanvasName);
+        if (canvas == null)
         {
-            Debug.LogWarning("[NeonMainMenuBestScore] '" + MenuPanelName + "' tidak ditemukan di scene " + SceneName + ".", this);
+            Debug.LogWarning("[NeonMainMenuBestScore] '" + CanvasName + "' tidak ditemukan di scene " + SceneName + ".", this);
             return;
         }
 
-        if (menuPanel.transform.Find(LabelName) != null) return;
+        if (canvas.transform.Find(LabelName) != null) return;
 
-        TMP_Text template = FindTemplate(menuPanel.transform);
+        TMP_Text template = FindTemplate(canvas.transform);
         if (template == null)
         {
             Debug.LogWarning("[NeonMainMenuBestScore] Tidak ada teks TMP untuk contoh font.", this);
@@ -52,7 +52,7 @@ public class NeonMainMenuBestScore : MonoBehaviour
         }
 
         GameObject labelObject = new GameObject(LabelName, typeof(RectTransform));
-        labelObject.transform.SetParent(menuPanel.transform, false);
+        labelObject.transform.SetParent(canvas.transform, false);
         labelObject.transform.SetAsLastSibling();
 
         TextMeshProUGUI label = labelObject.AddComponent<TextMeshProUGUI>();
@@ -68,8 +68,8 @@ public class NeonMainMenuBestScore : MonoBehaviour
         rect.anchorMin = new Vector2(0.5f, 0.5f);
         rect.anchorMax = new Vector2(0.5f, 0.5f);
         rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.anchoredPosition = new Vector2(0f, -300f);
-        rect.sizeDelta = new Vector2(900f, 70f);
+        rect.anchoredPosition = new Vector2(0f, -340f);
+        rect.sizeDelta = new Vector2(700f, 50f);
         rect.localScale = Vector3.one;
     }
 

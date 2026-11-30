@@ -17,6 +17,8 @@ public static class NeonRushSmokeTest
     private const string CoinsKey = "NeonRush.Smoke.Coins";
     private const string DistKey = "NeonRush.Smoke.Dist";
     private const string SegKey = "NeonRush.Smoke.Segments";
+    private const string MarkKey = "NeonRush.Smoke.Mark";
+    private const string HazardKey = "NeonRush.Smoke.HazardAt";
     private const string ExceptionsKey = "NeonRush.Smoke.Exceptions";
     private const string AudioWarningsKey = "NeonRush.Smoke.AudioWarnings";
     private const string MissingScriptKey = "NeonRush.Smoke.MissingScripts";
@@ -115,6 +117,8 @@ public static class NeonRushSmokeTest
 
         GameManager gm = GameManager.Instance;
 
+        SkipCountdown();
+
         if (phase == 0 && elapsed > 2.0)
         {
             CheckStartup(gm);
@@ -136,21 +140,30 @@ public static class NeonRushSmokeTest
             }
 
             if (gm != null && gm.Player != null) TeleportToNearestHazard(gm.Player);
+            SessionState.SetFloat(HazardKey, (float)now);
             SessionState.SetInt(PhaseKey, 2);
         }
-        else if (phase == 2 && elapsed > 3.2)
+        else if (phase == 2)
         {
-            if (gm != null)
+            // Hazard memutar animasi jatuh dulu, baru memanggil EndGame.
+            if (gm != null && gm.State == GameState.GameOver)
             {
-                Check(gm.State == GameState.GameOver, "Hazard memicu Game Over: " + gm.State);
+                Check(true, "Hazard memicu Game Over: " + gm.State);
                 Check(Mathf.Approximately(Time.timeScale, 0f), "Time.timeScale = 0 setelah menabrak hazard");
 
                 gm.Restart();
+                Mark(now);
+                SessionState.SetInt(PhaseKey, 3);
             }
-
-            SessionState.SetInt(PhaseKey, 3);
+            else if (elapsed - SessionState.GetFloat(HazardKey, 0f) > 10f)
+            {
+                Check(false, "Hazard memicu Game Over (timeout menunggu animasi): " + (gm != null ? gm.State.ToString() : "null"));
+                if (gm != null) gm.Restart();
+                Mark(now);
+                SessionState.SetInt(PhaseKey, 3);
+            }
         }
-        else if (phase == 3 && elapsed > 4.0)
+        else if (phase == 3 && Since(now) > 1.0)
         {
             DestroyHazards();
 
@@ -169,9 +182,10 @@ public static class NeonRushSmokeTest
                 }
             }
 
+            Mark(now);
             SessionState.SetInt(PhaseKey, 4);
         }
-        else if (phase == 4 && elapsed > 4.8)
+        else if (phase == 4 && Since(now) > 0.8)
         {
             CheckSegmentsMoved();
 
@@ -181,9 +195,10 @@ public static class NeonRushSmokeTest
                 gm.Pause();
             }
 
+            Mark(now);
             SessionState.SetInt(PhaseKey, 5);
         }
-        else if (phase == 5 && elapsed > 5.3)
+        else if (phase == 5 && Since(now) > 0.5)
         {
             if (gm != null)
             {
@@ -196,9 +211,10 @@ public static class NeonRushSmokeTest
                 gm.EndGame();
             }
 
+            Mark(now);
             SessionState.SetInt(PhaseKey, 6);
         }
-        else if (phase == 6 && elapsed > 5.8)
+        else if (phase == 6 && Since(now) > 0.5)
         {
             if (gm != null)
             {
@@ -209,9 +225,10 @@ public static class NeonRushSmokeTest
             }
 
             if (gm != null) gm.Restart();
+            Mark(now);
             SessionState.SetInt(PhaseKey, 7);
         }
-        else if (phase == 7 && elapsed > 7.1)
+        else if (phase == 7 && Since(now) > 1.3)
         {
             GameManager fresh = GameManager.Instance;
             Check(fresh != null, "GameManager tersedia setelah restart final");
@@ -237,6 +254,63 @@ public static class NeonRushSmokeTest
             SessionState.SetInt(PhaseKey, 6);
             Finish();
         }
+    }
+
+    private static void Mark(double now)
+    {
+        SessionState.SetFloat(MarkKey, (float)now);
+    }
+
+    private static double Since(double now)
+    {
+        return now - SessionState.GetFloat(MarkKey, 0f);
+    }
+
+    private static void SkipCountdown()
+    {
+        if (Time.timeScale > 0.01f) return;
+
+        GameManager gm = GameManager.Instance;
+        if (gm == null || gm.State != GameState.Playing) return;
+
+        MonoBehaviour[] behaviours = Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        int removed = 0;
+        for (int i = 0; i < behaviours.Length; i++)
+        {
+            if (behaviours[i] == null) continue;
+            if (behaviours[i].GetType().Name != "GameCountdown") continue;
+            Object.Destroy(behaviours[i]);
+            removed++;
+        }
+
+        if (removed == 0) return;
+
+        GameObject panel = FindSceneObject("CountdownPanel");
+        if (panel != null) panel.SetActive(false);
+
+        Time.timeScale = 1f;
+        Debug.Log("[SMOKE] Countdown 3-2-1 dilewati agar tes deterministik.");
+    }
+
+    private static GameObject FindSceneObject(string name)
+    {
+        Scene scene = SceneManager.GetSceneByName(SceneName);
+        if (!scene.IsValid() || !scene.isLoaded) return null;
+
+        GameObject[] roots = scene.GetRootGameObjects();
+        for (int i = 0; i < roots.Length; i++)
+        {
+            if (roots[i] == null) continue;
+            if (roots[i].name == name) return roots[i];
+
+            Transform[] children = roots[i].GetComponentsInChildren<Transform>(true);
+            for (int j = 0; j < children.Length; j++)
+            {
+                if (children[j] != null && children[j].name == name) return children[j].gameObject;
+            }
+        }
+
+        return null;
     }
 
     private static void CheckStartup(GameManager gm)

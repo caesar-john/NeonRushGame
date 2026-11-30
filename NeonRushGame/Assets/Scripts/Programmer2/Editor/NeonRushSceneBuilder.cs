@@ -699,7 +699,6 @@ public static class NeonRushSceneBuilder
             Rigidbody body = player.AddComponent<Rigidbody>();
             body.isKinematic = true;
             body.useGravity = false;
-            player.AddComponent<PlayerAutoRunner>();
         }
 
         if (player.GetComponent<PlayerSpeedBridge>() == null)

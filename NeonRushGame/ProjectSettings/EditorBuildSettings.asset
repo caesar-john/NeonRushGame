@@ -17,6 +17,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/NeonCity.unity
     guid: 79bb68133c20da348a9e827a7d7f7a88
+  - enabled: 1
+    path: Assets/Scenes/GameNeonCity.unity
+    guid: 42b638f6ea88499bb5af9bc23379fbd2
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
   m_UseUCBPForAssetBundles: 0
