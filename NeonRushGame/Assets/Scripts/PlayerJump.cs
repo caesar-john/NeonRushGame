@@ -2,7 +2,8 @@ using UnityEngine;
 
 public class PlayerJump : MonoBehaviour
 {
-    [SerializeField] private float jumpForce = 15;
+    [SerializeField] private float jumpForce = 5;
+    [SerializeField] private float fallMultiplier = 6.5f;
 
     /// <summary>
     /// Kekuatan lompat. Bisa diatur dari script lain (mis. adapter scene)
@@ -41,8 +42,20 @@ public class PlayerJump : MonoBehaviour
         }
     }
 
+    private void ApplyFallGravity()
+    {
+        if (rb.linearVelocity.y < 0)
+        {
+            rb.linearVelocity += Vector3.up *
+                Physics.gravity.y *
+                (fallMultiplier - 1) *
+                Time.fixedDeltaTime;
+        }
+    }
+
     void Update()
     {
+       
         bool canControl = Time.timeScale > 0f && (GameManager.Instance == null || GameManager.Instance.IsPlaying);
         if (canControl && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.UpArrow)) && isGrounded)
         {
@@ -59,6 +72,11 @@ public class PlayerJump : MonoBehaviour
         }
     }
 
+    void FixedUpdate()
+    {
+        ApplyFallGravity();
+    }
+
     private void OnCollisionStay(Collision collision)
     {
         // Hanya menganggap permukaan dari bawah sebagai tempat mendarat
@@ -72,3 +90,5 @@ public class PlayerJump : MonoBehaviour
         }
     }
 }
+
+

@@ -37,7 +37,11 @@ public class Hazard : MonoBehaviour
         if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
 
         // Booster Tembus (Abu-abu): pemain menembus rintangan tanpa terkena tabrakan.
-        PlayerBoosterController booster = other.GetComponentInParent<PlayerBoosterController>();
+        PlayerBoosterController booster = null;
+        if (GameManager.Instance != null && GameManager.Instance.Player != null)
+        {
+            booster = GameManager.Instance.Player.GetComponentInParent<PlayerBoosterController>();
+        }
         if (booster == null) booster = PlayerBoosterController.ActiveInstance;
         if (booster != null && booster.IsPhaseActive) return;
 

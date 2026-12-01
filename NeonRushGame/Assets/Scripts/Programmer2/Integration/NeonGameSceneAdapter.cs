@@ -41,6 +41,14 @@ public class NeonGameSceneAdapter : MonoBehaviour
     private const float HazardDepth = 8f;
     private const float LaneDistance = 12f;
 
+    // Hazard dekorasi milik desainer (barrier, mobil, laser) hanya diaktifkan
+    // kalau masih masuk akal untuk dilompati. Rintangan yang lebih tinggi dari
+    // ini tidak bisa dilewati dengan lompat standar sehingga dibiarkan sebagai
+    // hiasan kota agar run tetap bisa diselesaikan.
+    private const float MaxJumpableHazardHeight = 4.5f;
+    private const float MaxDecorativeHazardWidth = 30f;
+    private const float FloorTopY = FloorCenterY + FloorThickness * 0.5f;
+
     private const float BoosterHeight = 2.1f;
     private const float BoosterScale = 2.2f;
     private const float BoosterCollectRadius = 5.5f;
@@ -181,6 +189,16 @@ public class NeonGameSceneAdapter : MonoBehaviour
             jump.JumpForce = PlayerJumpForce;
         }
 
+        // Lebar jalur map desainer adalah 12 m (marka & barrier ada di
+        // z = -12, 0, +12). PlayerMovement masih membawa nilai 3 m dari
+        // prototipe lama, sehingga pemain tidak pernah bisa pindah ke jalur
+        // kiri/kanan dan hazard di sana selalu terlewat (tembus).
+        PlayerMovement movement = player.GetComponent<PlayerMovement>();
+        if (movement != null)
+        {
+            movement.SetLaneDistance(LaneDistance);
+        }
+
         Rigidbody body = player.GetComponent<Rigidbody>();
         if (body != null)
         {
@@ -220,20 +238,10 @@ public class NeonGameSceneAdapter : MonoBehaviour
 
     private static void DisableDecorativeHazardsAndProps(Scene scene, Transform environment)
     {
-        Hazard[] hazards = FindObjectsByType<Hazard>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-        int disabled = 0;
-
-        for (int i = 0; i < hazards.Length; i++)
-        {
-            Hazard hazard = hazards[i];
-            if (hazard == null) continue;
-            if (hazard.gameObject.scene != scene) continue;
-            if (hazard.gameObject.name.StartsWith(HazardName, System.StringComparison.Ordinal)) continue;
-
-            hazard.enabled = false;
-            disabled++;
-        }
-
+        // 1. Matikan gerak/fisika dan collider padat pada mobil/barrier dekorasi
+        //    agar mobil tetap di tempat (tidak jatuh menembus lantai) dan tidak
+        //    menahan pemain secara fisik. Collider yang dipakai sebagai hazard
+        //    akan dibuat ulang di langkah 2 sesuai ukuran visualnya.
         if (environment != null)
         {
             for (int i = 0; i < environment.childCount; i++)
@@ -244,9 +252,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
                 if (name.StartsWith("Plane", System.StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.StartsWith("Street_4Lane", System.StringComparison.OrdinalIgnoreCase)) continue;
 
-                // Nonaktifkan gerak/fisika dan collider padat pada mobil/barrier dekorasi di koridor jalan
-                // agar mobil tetap terlihat di tempat (tidak jatuh menembus lantai atau terlempar)
-                // dan tidak menghalangi pemain atau mode Tembus (Abu-abu).
                 if (name.StartsWith("Barrier-", System.StringComparison.OrdinalIgnoreCase) ||
                     name.StartsWith("Scifi_WidthLaser", System.StringComparison.OrdinalIgnoreCase) ||
                     name.StartsWith("Tempra", System.StringComparison.OrdinalIgnoreCase) ||
@@ -282,8 +287,98 @@ public class NeonGameSceneAdapter : MonoBehaviour
             }
         }
 
-        if (disabled > 0)
-            Debug.Log("[NeonGameSceneAdapter] " + disabled + " Hazard dekorasi dimatikan (hanya hazard neon acak yang aktif).", null);
+        // 2. Hidupkan kembali hazard dekorasi (barrier/mobil/laser yang memang
+        //    ditempeli komponen Hazard oleh desainer) dengan satu trigger box
+        //    seukuran visualnya. Sebelumnya hazard ini dimatikan total sehingga
+        //    pemain terlihat menembus rintangan tanpa memakai booster Tembus.
+        PrepareDecorativeHazards(scene);
+    }
+
+    // Hazard dekorasi memakai collider asli yang kecil/kasar (bahkan ada yang
+    // solid), jadi tidak bisa diandalkan. Di sini setiap hazard diberi satu
+    // BoxCollider trigger di root yang mengikuti bounds renderer-nya, sehingga
+    // tabrakan terjadi tepat saat pemain menyentuh rintangan yang terlihat.
+    private static void PrepareDecorativeHazards(Scene scene)
+    {
+        Hazard[] hazards = FindObjectsByType<Hazard>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        int activated = 0;
+        int scenery = 0;
+
+        for (int i = 0; i < hazards.Length; i++)
+        {
+            Hazard hazard = hazards[i];
+            if (hazard == null) continue;
+            if (hazard.gameObject.scene != scene) continue;
+            if (hazard.gameObject.name.StartsWith(HazardName, System.StringComparison.Ordinal)) continue;
+
+            if (PrepareDecorativeHazard(hazard)) activated++;
+            else scenery++;
+        }
+
+        Physics.SyncTransforms();
+
+        if (activated > 0 || scenery > 0)
+            Debug.Log("[NeonGameSceneAdapter] " + activated + " hazard dekorasi diaktifkan (trigger sesuai ukuran visual), " +
+                      scenery + " dekorasi dibiarkan sebagai hiasan.", null);
+    }
+
+    private static bool PrepareDecorativeHazard(Hazard hazard)
+    {
+        Transform root = hazard.transform;
+        if (!TryGetVisualBounds(root, out Bounds bounds)) return false;
+
+        float heightAboveFloor = bounds.max.y - FloorTopY;
+        float widest = Mathf.Max(bounds.size.x, bounds.size.z);
+
+        // Terlalu tinggi untuk dilompati (atau terlalu besar) = hiasan kota,
+        // bukan rintangan. Ini mencegah game over yang tidak bisa dihindari.
+        if (heightAboveFloor < 0.3f || heightAboveFloor > MaxJumpableHazardHeight || widest > MaxDecorativeHazardWidth)
+            return false;
+
+        Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            if (colliders[i] != null) colliders[i].enabled = false;
+        }
+
+        BoxCollider box = root.GetComponent<BoxCollider>();
+        if (box == null) box = root.gameObject.AddComponent<BoxCollider>();
+
+        box.enabled = true;
+        box.isTrigger = true;
+        box.center = root.InverseTransformPoint(bounds.center);
+
+        Vector3 localSize = root.InverseTransformVector(bounds.size);
+        box.size = new Vector3(Mathf.Abs(localSize.x), Mathf.Abs(localSize.y), Mathf.Abs(localSize.z));
+
+        hazard.enabled = true;
+        return true;
+    }
+
+    private static bool TryGetVisualBounds(Transform root, out Bounds bounds)
+    {
+        bounds = new Bounds(root.position, Vector3.zero);
+        bool found = false;
+
+        Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Renderer renderer = renderers[i];
+            if (renderer == null || !renderer.enabled) continue;
+            if (!renderer.gameObject.activeInHierarchy) continue;
+
+            if (!found)
+            {
+                bounds = renderer.bounds;
+                found = true;
+            }
+            else
+            {
+                bounds.Encapsulate(renderer.bounds);
+            }
+        }
+
+        return found;
     }
 
     private static void TakeOver()

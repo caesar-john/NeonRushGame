@@ -15,6 +15,14 @@ public class PlayerMovement : MonoBehaviour
     public float LaneDistance => laneDistance;
     public int CurrentLane => currentLane;
 
+    // Dipakai NeonGameSceneAdapter agar lebar jalur pemain sama dengan lebar
+    // jalur map desainer (12 m). Nilai ini dulu 3 m (sisa prototipe) sehingga
+    // pemain tidak pernah sampai ke jalur kiri/kanan tempat hazard & booster.
+    public void SetLaneDistance(float value)
+    {
+        laneDistance = Mathf.Max(0.1f, value);
+    }
+
     void Start()
     {
         rb = GetComponent<Rigidbody>();
