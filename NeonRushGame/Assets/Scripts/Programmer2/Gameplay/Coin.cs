@@ -10,20 +10,52 @@ public class Coin : MonoBehaviour
 
     private Vector3 basePosition;
     private bool baseCaptured;
+    private bool magnetized;
 
     private void OnEnable()
     {
         basePosition = transform.position;
         baseCaptured = true;
+        magnetized = false;
     }
 
     private void Update()
     {
         transform.Rotate(0f, rotateSpeed * Time.deltaTime, 0f, Space.World);
 
+        if (TryMagnetPull()) return;
+
         if (!baseCaptured) return;
         float bob = Mathf.Sin(Time.time * bobSpeed) * bobHeight;
         transform.position = new Vector3(basePosition.x, basePosition.y + bob, basePosition.z);
+    }
+
+    private bool TryMagnetPull()
+    {
+        GameManager gm = GameManager.Instance;
+        if (gm == null || !gm.IsPlaying) return false;
+
+        PlayerBoosterController booster = PlayerBoosterController.ActiveInstance;
+        if (booster == null || !booster.IsMagnetActive) return false;
+
+        Transform player = gm.Player;
+        if (player == null) return false;
+
+        Vector3 target = player.position + Vector3.up * 1.1f;
+        float radius = booster.MagnetRadius;
+        float sqrDist = (target - transform.position).sqrMagnitude;
+
+        if (!magnetized && sqrDist > radius * radius) return false;
+
+        magnetized = true;
+        float speed = Mathf.Max(booster.MagnetPullSpeed, gm.Speed * 2.8f);
+        transform.position = Vector3.MoveTowards(transform.position, target, speed * Time.deltaTime);
+        basePosition = transform.position;
+
+        if ((target - transform.position).sqrMagnitude <= 1.8f)
+            Collect();
+
+        return true;
     }
 
     private void OnTriggerEnter(Collider other)

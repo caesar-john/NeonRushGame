@@ -6,11 +6,18 @@ public enum CoinPattern
 {
     Straight,
     Zigzag,
-    Arc
+    Arc,
+    DoubleLane
 }
 
 public class CoinSpawner : MonoBehaviour
 {
+    public enum SpawnAxis
+    {
+        PositiveZ,
+        NegativeX
+    }
+
     [Serializable]
     public class PatternSettings
     {
@@ -24,7 +31,8 @@ public class CoinSpawner : MonoBehaviour
     [Tooltip("Layer tempat prefab rintangan berada, agar koin tidak menimpa rintangan.")]
     [SerializeField] private LayerMask obstacleLayerMask;
 
-    [Header("Jalur")]
+    [Header("Arah & Jalur")]
+    [SerializeField] private SpawnAxis spawnAxis = SpawnAxis.PositiveZ;
     [SerializeField] private float laneWidth = 3f;
     [SerializeField] private float coinHeight = 1.1f;
 
@@ -34,7 +42,8 @@ public class CoinSpawner : MonoBehaviour
     {
         new PatternSettings { pattern = CoinPattern.Straight, weight = 1f },
         new PatternSettings { pattern = CoinPattern.Zigzag, weight = 1f },
-        new PatternSettings { pattern = CoinPattern.Arc, weight = 1f }
+        new PatternSettings { pattern = CoinPattern.Arc, weight = 1f },
+        new PatternSettings { pattern = CoinPattern.DoubleLane, weight = 0.7f }
     };
 
     [SerializeField] private int minCoins = 5;
@@ -51,10 +60,61 @@ public class CoinSpawner : MonoBehaviour
     [SerializeField] private float obstacleCheckRadius = 0.45f;
 
     private readonly List<GameObject> activeCoins = new List<GameObject>();
-    private float nextPatternZ;
+    private float nextPatternCoord;
     private bool initialized;
+    private bool configuredAtRuntime;
+
+    public void ConfigureRuntime(
+        Transform targetPlayer,
+        GameObject prefab,
+        SpawnAxis axis,
+        float laneDistance,
+        float baseHeight,
+        float spacing,
+        float arcLift,
+        float firstDistance,
+        float aheadDistance,
+        float minGap,
+        float maxGap,
+        float behindDistance,
+        LayerMask obstacleMask,
+        float checkRadius)
+    {
+        player = targetPlayer;
+        coinPrefab = prefab;
+        spawnAxis = axis;
+        laneWidth = laneDistance;
+        coinHeight = baseHeight;
+        coinSpacing = spacing;
+        arcHeight = arcLift;
+        firstPatternDistance = firstDistance;
+        spawnAheadDistance = aheadDistance;
+        minPatternGap = minGap;
+        maxPatternGap = maxGap;
+        despawnBehindDistance = behindDistance;
+        obstacleLayerMask = obstacleMask;
+        obstacleCheckRadius = checkRadius;
+        patterns = new[]
+        {
+            new PatternSettings { pattern = CoinPattern.Straight, weight = 1f },
+            new PatternSettings { pattern = CoinPattern.Zigzag, weight = 1f },
+            new PatternSettings { pattern = CoinPattern.Arc, weight = 1f },
+            new PatternSettings { pattern = CoinPattern.DoubleLane, weight = 0.75f }
+        };
+        configuredAtRuntime = true;
+        enabled = true;
+
+        ClearActiveCoins();
+        InitializeSpawner();
+    }
 
     private void Start()
+    {
+        if (configuredAtRuntime && initialized) return;
+        InitializeSpawner();
+    }
+
+    private void InitializeSpawner()
     {
         if (player == null && GameManager.Instance != null) player = GameManager.Instance.Player;
         if (player == null)
@@ -70,7 +130,7 @@ public class CoinSpawner : MonoBehaviour
             return;
         }
 
-        nextPatternZ = player.position.z + firstPatternDistance;
+        nextPatternCoord = GetForwardCoord(player.position) + GetDirectionSign() * firstPatternDistance;
         initialized = true;
         FillAhead();
     }
@@ -89,28 +149,49 @@ public class CoinSpawner : MonoBehaviour
         RecycleBehind();
     }
 
+    private float GetForwardCoord(Vector3 pos)
+    {
+        return spawnAxis == SpawnAxis.NegativeX ? pos.x : pos.z;
+    }
+
+    private float GetDirectionSign()
+    {
+        return spawnAxis == SpawnAxis.NegativeX ? -1f : 1f;
+    }
+
+    private Vector3 BuildWorldPosition(float forwardCoord, int lane, float height)
+    {
+        float lateral = (lane - 1) * laneWidth;
+        if (spawnAxis == SpawnAxis.NegativeX)
+            return new Vector3(forwardCoord, height, lateral);
+
+        return new Vector3(lateral, height, forwardCoord);
+    }
+
     private void FillAhead()
     {
-        float limit = player.position.z + spawnAheadDistance;
+        float dir = GetDirectionSign();
+        float limit = GetForwardCoord(player.position) + dir * spawnAheadDistance;
         int guard = 0;
 
-        while (nextPatternZ <= limit && guard++ < 100)
+        while (((dir > 0f && nextPatternCoord <= limit) || (dir < 0f && nextPatternCoord >= limit)) && guard++ < 100)
         {
-            SpawnPattern(nextPatternZ);
+            SpawnPattern(nextPatternCoord);
         }
     }
 
-    private void SpawnPattern(float startZ)
+    private void SpawnPattern(float startCoord)
     {
+        float dir = GetDirectionSign();
         CoinPattern pattern = PickPattern();
         int count = UnityEngine.Random.Range(minCoins, maxCoins + 1);
         int lane = UnityEngine.Random.Range(0, 3);
+        int secondLane = (lane + UnityEngine.Random.Range(1, 3)) % 3;
         int direction = UnityEngine.Random.value < 0.5f ? -1 : 1;
 
         for (int i = 0; i < count; i++)
         {
-            float z = startZ + i * coinSpacing;
-            float x = (lane - 1) * laneWidth;
+            float coord = startCoord + dir * (i * coinSpacing);
             float y = coinHeight;
 
             switch (pattern)
@@ -120,27 +201,49 @@ public class CoinSpawner : MonoBehaviour
                     {
                         if (lane + direction < 0 || lane + direction > 2) direction = -direction;
                         lane += direction;
-                        x = (lane - 1) * laneWidth;
                     }
+                    TrySpawnSingleCoin(coord, lane, y);
                     break;
 
                 case CoinPattern.Arc:
                     float t = count > 1 ? (float)i / (count - 1) : 0f;
                     y = coinHeight + Mathf.Sin(t * Mathf.PI) * arcHeight;
+                    TrySpawnSingleCoin(coord, lane, y);
+                    break;
+
+                case CoinPattern.DoubleLane:
+                    TrySpawnSingleCoin(coord, lane, y);
+                    if (i % 2 == 0) TrySpawnSingleCoin(coord, secondLane, y);
+                    break;
+
+                default:
+                    TrySpawnSingleCoin(coord, lane, y);
                     break;
             }
-
-            Vector3 position = new Vector3(x, y, z);
-
-            if (Physics.CheckSphere(position, obstacleCheckRadius, obstacleLayerMask, QueryTriggerInteraction.Collide))
-                continue;
-
-            GameObject coin = PoolManager.Spawn(coinPrefab, position, Quaternion.identity, transform);
-            if (coin != null) activeCoins.Add(coin);
         }
 
         float patternLength = (count - 1) * coinSpacing;
-        nextPatternZ = startZ + patternLength + UnityEngine.Random.Range(minPatternGap, maxPatternGap);
+        float gap = UnityEngine.Random.Range(minPatternGap, maxPatternGap);
+        nextPatternCoord = startCoord + dir * (patternLength + gap);
+    }
+
+    private void TrySpawnSingleCoin(float forwardCoord, int lane, float y)
+    {
+        Vector3 position = BuildWorldPosition(forwardCoord, lane, y);
+
+        if (obstacleLayerMask != 0 &&
+            Physics.CheckSphere(position, obstacleCheckRadius, obstacleLayerMask, QueryTriggerInteraction.Collide))
+        {
+            return;
+        }
+
+        Quaternion rot = coinPrefab.transform.rotation;
+        GameObject coin = PoolManager.Spawn(coinPrefab, position, rot, transform);
+        if (coin != null)
+        {
+            if (!coin.activeSelf) coin.SetActive(true);
+            activeCoins.Add(coin);
+        }
     }
 
     private CoinPattern PickPattern()
@@ -167,7 +270,8 @@ public class CoinSpawner : MonoBehaviour
 
     private void RecycleBehind()
     {
-        float minZ = player.position.z - despawnBehindDistance;
+        float playerCoord = GetForwardCoord(player.position);
+        float dir = GetDirectionSign();
 
         for (int i = activeCoins.Count - 1; i >= 0; i--)
         {
@@ -179,11 +283,25 @@ public class CoinSpawner : MonoBehaviour
                 continue;
             }
 
-            if (coin.transform.position.z < minZ)
+            float coinCoord = GetForwardCoord(coin.transform.position);
+            bool isBehind = dir > 0f
+                ? coinCoord < playerCoord - despawnBehindDistance
+                : coinCoord > playerCoord + despawnBehindDistance;
+
+            if (isBehind)
             {
                 PoolManager.Despawn(coin);
                 activeCoins.RemoveAt(i);
             }
         }
+    }
+
+    private void ClearActiveCoins()
+    {
+        for (int i = activeCoins.Count - 1; i >= 0; i--)
+        {
+            if (activeCoins[i] != null) PoolManager.Despawn(activeCoins[i]);
+        }
+        activeCoins.Clear();
     }
 }

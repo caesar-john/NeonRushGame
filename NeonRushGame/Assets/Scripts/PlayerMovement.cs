@@ -11,6 +11,10 @@ public class PlayerMovement : MonoBehaviour
     private int currentLane = 1;
     private bool canMove = true;
 
+    public float ForwardSpeed => forwardSpeed;
+    public float LaneDistance => laneDistance;
+    public int CurrentLane => currentLane;
+
     void Start()
     {
         rb = GetComponent<Rigidbody>();
@@ -20,7 +24,8 @@ public class PlayerMovement : MonoBehaviour
 
     void Update()
     {
-        if (!canMove) return;
+        if (!canMove || Time.timeScale <= 0f) return;
+        if (GameManager.Instance != null && !GameManager.Instance.IsPlaying) return;
         // Pindah ke kiri
         if (Input.GetKeyDown(KeyCode.A) ||
             Input.GetKeyDown(KeyCode.LeftArrow))

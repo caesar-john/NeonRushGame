@@ -238,6 +238,7 @@ public static class NeonEnvironmentEnricher
         // Tambahkan garis lampu neon arsitektural di bawah accentsParent (bebas distorsi scale & isStatic)
         GameObject trimRoot = new GameObject("BuildingNeon_" + building.name);
         trimRoot.transform.SetParent(accentsParent, false);
+        trimRoot.AddComponent<NeonParallaxAccentLink>().source = building;
 
         float roadFacingZ = combined.center.z >= 0f ? (combined.min.z + 0.35f) : (combined.max.z - 0.35f);
         float spanX = Mathf.Max(2f, combined.size.x * 0.92f);
@@ -285,6 +286,7 @@ public static class NeonEnvironmentEnricher
                     Bounds b = r.bounds;
                     GameObject frame = new GameObject("BillboardNeon_" + billboard.name);
                     frame.transform.SetParent(accentsParent, false);
+                    frame.AddComponent<NeonParallaxAccentLink>().source = billboard;
 
                     PlaceWorldBox(frame.transform, "Top", new Vector3(b.center.x, b.max.y + 0.18f, b.center.z),
                         new Vector3(b.size.x + 0.4f, 0.28f, b.size.z + 0.4f), frameNeon);
@@ -308,6 +310,7 @@ public static class NeonEnvironmentEnricher
 
         GameObject lampGroup = new GameObject("LampNeon_" + streetLight.name);
         lampGroup.transform.SetParent(accentsParent, false);
+        lampGroup.AddComponent<NeonParallaxAccentLink>().source = streetLight;
 
         Vector3 topPos = new Vector3(b.center.x, b.max.y - 0.30f, b.center.z);
         PlaceWorldBox(lampGroup.transform, "GlowHead", topPos, new Vector3(1.15f, 0.26f, 1.85f), warmLampMat);
@@ -336,10 +339,11 @@ public static class NeonEnvironmentEnricher
         if (r == null) return;
         Bounds b = r.bounds;
 
-        PlaceWorldBox(accentsParent, "BarrierNeon_" + barrier.name,
+        GameObject barObj = PlaceWorldBox(accentsParent, "BarrierNeon_" + barrier.name,
             new Vector3(b.center.x, b.max.y + 0.08f, b.center.z),
             new Vector3(Mathf.Max(0.22f, b.size.x * 0.92f), 0.16f, Mathf.Max(0.22f, b.size.z * 0.92f)),
             stripMat);
+        barObj.AddComponent<NeonParallaxAccentLink>().source = barrier;
     }
 
     private static void BoostCoinsEmission(Transform coinGroup, Dictionary<Material, Material> emissiveCache, ref int count)
@@ -672,4 +676,9 @@ public static class NeonEnvironmentEnricher
             Mathf.Abs(p.y) > 0.0001f ? worldScale.y / p.y : worldScale.y,
             Mathf.Abs(p.z) > 0.0001f ? worldScale.z / p.z : worldScale.z);
     }
+}
+
+public sealed class NeonParallaxAccentLink : MonoBehaviour
+{
+    public Transform source;
 }

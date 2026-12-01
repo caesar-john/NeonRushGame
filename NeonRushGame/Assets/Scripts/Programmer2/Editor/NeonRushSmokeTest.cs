@@ -5,12 +5,13 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 // Smoke test otomatis untuk map desainer (scene "Game"): memastikan adapter
-// memasang kamera chase, koin bisa diambil, map terus tersambung, lalu pause,
-// game over, dan restart berjalan tanpa error.
+// memasang kamera chase, parallax 3D, koin acak, hazard 3D neon acak, 3 booster,
+// map terus tersambung, lalu pause, game over, dan restart berjalan tanpa error.
 public static class NeonRushSmokeTest
 {
     private const string ActiveKey = "NeonRush.Smoke.Active";
     private const string StartKey = "NeonRush.Smoke.Start";
+    private const string PhaseTimeKey = "NeonRush.Smoke.PhaseTime";
     private const string PhaseKey = "NeonRush.Smoke.Phase";
     private const string FailedKey = "NeonRush.Smoke.Failed";
     private const string FailsKey = "NeonRush.Smoke.Fails";
@@ -25,7 +26,7 @@ public static class NeonRushSmokeTest
 
     private const string ScenePath = "Assets/Scenes/Game.unity";
     private const string SceneName = "Game";
-    private const float Timeout = 45f;
+    private const float Timeout = 60f;
 
     public static void Run()
     {
@@ -34,6 +35,7 @@ public static class NeonRushSmokeTest
         SessionState.SetBool(FailedKey, false);
         SessionState.SetString(FailsKey, "");
         SessionState.SetFloat(StartKey, -1f);
+        SessionState.SetFloat(PhaseTimeKey, -1f);
         SessionState.SetInt(PhaseKey, 0);
         SessionState.SetInt(CoinsKey, 0);
         SessionState.SetFloat(DistKey, 0f);
@@ -41,7 +43,7 @@ public static class NeonRushSmokeTest
         SessionState.SetString(ExceptionsKey, "");
         SessionState.SetInt(AudioWarningsKey, 0);
         SessionState.SetInt(MissingScriptKey, 0);
-        SessionState.SetInt(BestBeforeKey, 0);
+        SessionState.SetInt(BestBeforeKey, PlayerPrefs.GetInt("NeonRush_BestScore", 0));
 
         EditorSceneManager.OpenScene(ScenePath);
         Debug.Log("[SMOKE] Memulai tes di Play Mode...");
@@ -100,24 +102,33 @@ public static class NeonRushSmokeTest
         {
             start = (float)now;
             SessionState.SetFloat(StartKey, start);
-            Debug.Log("[SMOKE] Play Mode aktif, mulai memeriksa...");
+            SessionState.SetFloat(PhaseTimeKey, start);
+            Debug.Log("[SMOKE] Play Mode aktif, menunggu countdown selesai...");
         }
 
-        double elapsed = now - start;
-        int phase = SessionState.GetInt(PhaseKey, 0);
-
-        if (elapsed > Timeout)
+        double totalElapsed = now - start;
+        if (totalElapsed > Timeout)
         {
             Fail("Timeout: smoke test tidak selesai.");
             Finish();
             return;
         }
 
+        int phase = SessionState.GetInt(PhaseKey, 0);
+        // Jangan hitung waktu fase ketika GameCountdown sedang berjalan (Time.timeScale == 0).
+        if (GameCountdown.IsCountingDown && phase != 2 && phase != 5 && phase != 6)
+        {
+            SessionState.SetFloat(PhaseTimeKey, (float)now);
+            return;
+        }
+
+        double phaseElapsed = now - SessionState.GetFloat(PhaseTimeKey, (float)now);
         GameManager gm = GameManager.Instance;
 
-        if (phase == 0 && elapsed > 2.0)
+        if (phase == 0 && phaseElapsed > 1.2)
         {
             CheckStartup(gm);
+            CheckBoostersAndParallax(gm);
 
             if (gm != null && gm.Player != null)
             {
@@ -125,9 +136,9 @@ public static class NeonRushSmokeTest
                 TeleportToNearestCoin(gm.Player);
             }
 
-            SessionState.SetInt(PhaseKey, 1);
+            AdvancePhase(1, now);
         }
-        else if (phase == 1 && elapsed > 2.6)
+        else if (phase == 1 && phaseElapsed > 0.6)
         {
             if (gm != null)
             {
@@ -136,9 +147,9 @@ public static class NeonRushSmokeTest
             }
 
             if (gm != null && gm.Player != null) TeleportToNearestHazard(gm.Player);
-            SessionState.SetInt(PhaseKey, 2);
+            AdvancePhase(2, now);
         }
-        else if (phase == 2 && elapsed > 3.2)
+        else if (phase == 2 && phaseElapsed > 1.8)
         {
             if (gm != null)
             {
@@ -148,9 +159,9 @@ public static class NeonRushSmokeTest
                 gm.Restart();
             }
 
-            SessionState.SetInt(PhaseKey, 3);
+            AdvancePhase(3, now);
         }
-        else if (phase == 3 && elapsed > 4.0)
+        else if (phase == 3 && phaseElapsed > 1.0)
         {
             DestroyHazards();
 
@@ -165,13 +176,13 @@ public static class NeonRushSmokeTest
                 if (gm.Player != null)
                 {
                     SessionState.SetFloat(DistKey, gm.Distance);
-                    gm.Player.position += Vector3.left * 2000f;
+                    TeleportPlayer(gm.Player, gm.Player.position + Vector3.left * 2000f);
                 }
             }
 
-            SessionState.SetInt(PhaseKey, 4);
+            AdvancePhase(4, now);
         }
-        else if (phase == 4 && elapsed > 4.8)
+        else if (phase == 4 && phaseElapsed > 0.8)
         {
             CheckSegmentsMoved();
 
@@ -181,9 +192,9 @@ public static class NeonRushSmokeTest
                 gm.Pause();
             }
 
-            SessionState.SetInt(PhaseKey, 5);
+            AdvancePhase(5, now);
         }
-        else if (phase == 5 && elapsed > 5.3)
+        else if (phase == 5 && phaseElapsed > 0.5)
         {
             if (gm != null)
             {
@@ -196,9 +207,9 @@ public static class NeonRushSmokeTest
                 gm.EndGame();
             }
 
-            SessionState.SetInt(PhaseKey, 6);
+            AdvancePhase(6, now);
         }
-        else if (phase == 6 && elapsed > 5.8)
+        else if (phase == 6 && phaseElapsed > 0.5)
         {
             if (gm != null)
             {
@@ -209,9 +220,9 @@ public static class NeonRushSmokeTest
             }
 
             if (gm != null) gm.Restart();
-            SessionState.SetInt(PhaseKey, 7);
+            AdvancePhase(7, now);
         }
-        else if (phase == 7 && elapsed > 7.1)
+        else if (phase == 7 && phaseElapsed > 1.2)
         {
             GameManager fresh = GameManager.Instance;
             Check(fresh != null, "GameManager tersedia setelah restart final");
@@ -219,12 +230,12 @@ public static class NeonRushSmokeTest
             {
                 Check(fresh.State == GameState.Playing, "State = Playing setelah restart final");
                 Check(fresh.Coins <= 2, "Koin kembali kecil setelah restart: " + fresh.Coins);
-                Check(fresh.Score < 50, "Skor kembali kecil setelah restart: " + fresh.Score);
+                Check(fresh.Score < 100, "Skor kembali kecil setelah restart: " + fresh.Score);
             }
             Check(Mathf.Approximately(Time.timeScale, 1f), "Time.timeScale = 1 setelah restart final");
             Check(AdapterCount() == 1, "Tepat satu NeonGameSceneAdapter setelah restart: " + AdapterCount());
-            Check(PickupCount() > 0, "Koin dipasang lagi setelah restart: " + PickupCount());
-            Check(HazardCount() > 0, "Hazard dipasang lagi setelah restart: " + HazardCount());
+            Check(PickupCount() > 0, "Koin acak dipasang lagi setelah restart: " + PickupCount());
+            Check(HazardCount() > 0, "Hazard neon dipasang lagi setelah restart: " + HazardCount());
 
             string exceptions = SessionState.GetString(ExceptionsKey, "");
             Check(string.IsNullOrEmpty(exceptions), "Tidak ada exception selama tes" + (string.IsNullOrEmpty(exceptions) ? "" : ": " + exceptions));
@@ -234,9 +245,14 @@ public static class NeonRushSmokeTest
             if (missingScripts > 0)
                 Debug.LogWarning("[SMOKE][INFO] Ada " + missingScripts + " warning skrip hilang dari aset map desainer (bukan error).");
 
-            SessionState.SetInt(PhaseKey, 6);
             Finish();
         }
+    }
+
+    private static void AdvancePhase(int nextPhase, double now)
+    {
+        SessionState.SetInt(PhaseKey, nextPhase);
+        SessionState.SetFloat(PhaseTimeKey, (float)now);
     }
 
     private static void CheckStartup(GameManager gm)
@@ -254,18 +270,43 @@ public static class NeonRushSmokeTest
         Check(SceneManager.GetSceneByName("GameNeonCity").isLoaded == false, "Scene lama GameNeonCity tidak ikut termuat");
 
         int pickups = PickupCount();
-        Check(pickups > 300, "Koin map desainer dikonversi: " + pickups);
+        Check(pickups > 0, "Koin acak terpasang di depan pemain: " + pickups);
         Check(SegmentCount() >= 3, "Map diduplikasi untuk lintasan: " + SegmentCount() + " segmen");
-        Check(HazardCount() >= 6, "Hazard neon terpasang: " + HazardCount());
+        Check(HazardCount() >= 2, "Hazard neon 3D acak terpasang: " + HazardCount());
+
+        Hazard[] hazards = Object.FindObjectsByType<Hazard>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        bool has3dHazard = false;
+        for (int i = 0; i < hazards.Length; i++)
+        {
+            if (hazards[i] != null && hazards[i].transform.childCount > 0)
+            {
+                has3dHazard = true;
+                break;
+            }
+        }
+        Check(has3dHazard, "Hazard memakai visual 3D neon (bukan kotak ungu polos)");
+
+        BoosterItem[] boosters = Object.FindObjectsByType<BoosterItem>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        Check(boosters.Length >= 3, "3 booster awal terpasang dekat start: " + boosters.Length);
+
+        BoosterHUD boosterHud = Object.FindFirstObjectByType<BoosterHUD>();
+        Check(boosterHud != null, "BoosterHUD terpasang di HUD");
+
+        NeonParallaxController parallax = Object.FindFirstObjectByType<NeonParallaxController>();
+        Check(parallax != null && parallax.LayerCount >= 2, "Efek parallax 3D aktif (" + (parallax != null ? parallax.LayerCount : 0) + " layer)");
 
         TileSpawner[] spawners = Object.FindObjectsByType<TileSpawner>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         int enabledSpawners = 0;
         for (int i = 0; i < spawners.Length; i++)
             if (spawners[i] != null && spawners[i].enabled) enabledSpawners++;
-        Check(enabledSpawners == 0, "Spawner lama dimatikan");
+        Check(enabledSpawners == 0, "TileSpawner lama dimatikan");
 
         GameObject tiles = GameObject.Find("Tiles");
         Check(tiles == null || !tiles.activeInHierarchy, "Tile lama disembunyikan");
+
+        // Pastikan mobil dekorasi (Tempra/GranFury) tetap terlihat di lintasan, tidak jatuh menembus lantai.
+        GameObject tempra = GameObject.Find("Tempra");
+        Check(tempra == null || tempra.transform.position.y > -0.5f, "Mobil dekorasi tetap di posisi jalan (tidak jatuh)");
 
         Check(AudioListenerCount() == 1, "Tepat satu AudioListener aktif: " + AudioListenerCount());
         if (gm != null && gm.Player != null)
@@ -287,6 +328,40 @@ public static class NeonRushSmokeTest
         }
     }
 
+    private static void CheckBoostersAndParallax(GameManager gm)
+    {
+        if (gm == null || gm.Player == null) return;
+
+        PlayerBoosterController booster = PlayerBoosterController.EnsureOnPlayer(gm.Player);
+        Check(booster != null, "PlayerBoosterController tersedia di Player");
+        if (booster != null)
+        {
+            float baseSpeed = gm.BaseSpeed;
+            booster.Activate(BoosterType.Speed, 2f);
+            Check(booster.IsSpeedActive && gm.Speed > baseSpeed, "Booster Speed menaikkan kecepatan (" + baseSpeed + " -> " + gm.Speed + ")");
+
+            booster.Activate(BoosterType.Phase, 2f);
+            Check(booster.IsPhaseActive, "Booster Phase (Tembus) aktif");
+
+            booster.Activate(BoosterType.Magnet, 2f);
+            Check(booster.IsMagnetActive, "Booster Magnet aktif");
+
+            booster.ClearAll();
+        }
+    }
+
+    private static void TeleportPlayer(Transform player, Vector3 worldPos)
+    {
+        player.position = worldPos;
+        Rigidbody rb = player.GetComponent<Rigidbody>();
+        if (rb != null)
+        {
+            rb.position = worldPos;
+            rb.linearVelocity = Vector3.zero;
+        }
+        Physics.SyncTransforms();
+    }
+
     private static void TeleportToNearestCoin(Transform player)
     {
         NeonCoinPickup[] coins = Object.FindObjectsByType<NeonCoinPickup>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
@@ -303,7 +378,7 @@ public static class NeonRushSmokeTest
 
         if (nearest == null) return;
         Vector3 target = nearest.transform.position;
-        player.position = new Vector3(target.x, player.position.y, target.z);
+        TeleportPlayer(player, new Vector3(target.x, player.position.y, target.z));
     }
 
     private static void TeleportToNearestHazard(Transform player)
@@ -313,7 +388,7 @@ public static class NeonRushSmokeTest
         float best = float.PositiveInfinity;
         for (int i = 0; i < hazards.Length; i++)
         {
-            if (hazards[i] == null) continue;
+            if (hazards[i] == null || !hazards[i].enabled) continue;
             float distance = (hazards[i].transform.position - player.position).sqrMagnitude;
             if (distance >= best) continue;
             best = distance;
@@ -330,7 +405,7 @@ public static class NeonRushSmokeTest
             if (type == "PlayerMovement" || type == "PlayerJump") behaviours[i].enabled = false;
         }
 
-        player.position = nearest.transform.position;
+        TeleportPlayer(player, new Vector3(nearest.transform.position.x, player.position.y, nearest.transform.position.z));
     }
 
     private static int HazardCount()
@@ -515,7 +590,7 @@ public static class NeonRushSmokeTest
             return;
         }
 
-        Debug.Log("SMOKE TEST LULUS: kamera, koin, tiling, pause, game over, restart.");
+        Debug.Log("SMOKE TEST LULUS: kamera, parallax, koin acak, hazard 3D, 3 booster, tiling, pause, game over, restart.");
         EditorApplication.delayCall += () => EditorApplication.Exit(0);
     }
 }

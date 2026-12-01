@@ -43,7 +43,8 @@ public class PlayerJump : MonoBehaviour
 
     void Update()
     {
-        if (Input.GetKeyDown(KeyCode.Space) && isGrounded)
+        bool canControl = Time.timeScale > 0f && (GameManager.Instance == null || GameManager.Instance.IsPlaying);
+        if (canControl && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.UpArrow)) && isGrounded)
         {
             isGrounded = false;
 
