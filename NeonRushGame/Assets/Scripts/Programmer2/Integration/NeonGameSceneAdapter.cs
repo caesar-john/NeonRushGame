@@ -2,10 +2,14 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-// Map desainer di scene "Game" berjalan di sumbu X negatif. Di scene itu
-// penanda koin masih berupa GameObject kosong, lantai masih memakai ukuran
-// map lama (+Z), dan TileSpawner lama masih aktif. Skrip ini merapikan
-// semuanya saat runtime tanpa mengubah scene milik rekan.
+// Map desainer di scene "Game" berjalan di sumbu X negatif. Skrip ini
+// menyatukan seluruh sistem gameplay & visual saat runtime tanpa mengubah scene rekan:
+// - Visual cyberpunk URP (NeonAtmosphereRig + NeonEnvironmentEnricher + Gapura)
+// - Parallax 3D multi-layer (Midground, Background, FarSkyline)
+// - Tiling segmen jalan tanpa batas
+// - Random obstacle spawner (3 varian hazard neon 3D: Laser Gate, Cyber Barricade, Plasma Pylon)
+// - Random coin spawner (Straight, Zigzag, Arc, DoubleLane)
+// - 3 item booster (Speed biru, Tembus/Phase abu-abu, Magnet hijau) + BoosterHUD
 [AddComponentMenu("Neon Rush/Integration/Game Scene Adapter")]
 public class NeonGameSceneAdapter : MonoBehaviour
 {
@@ -18,8 +22,9 @@ public class NeonGameSceneAdapter : MonoBehaviour
     private const string TilesName = "Tiles";
 
     private const float CoinHeight = 1.6f;
-    private const float CoinSkipSpawnSqr = 9f;
     private const float CoinCollectRadius = 5f;
+    private const float CoinSpacing = 5.5f;
+    private const float CoinArcHeight = 2.4f;
     private const float PlayerJumpForce = 10f;
 
     private const float FloorLength = 20000f;
@@ -28,12 +33,27 @@ public class NeonGameSceneAdapter : MonoBehaviour
     private const float FloorCenterY = 0.3f;
 
     private const string HazardName = "NeonHazard";
-    private const float HazardStartOffset = 120f;
-    private const float HazardSpacing = 70f;
+    private const float HazardFirstDistance = 74f;
+    private const float HazardMinGap = 45f;
+    private const float HazardMaxGap = 76f;
     private const float HazardHeight = 2.6f;
     private const float HazardLength = 4f;
     private const float HazardDepth = 8f;
-    private const float HazardLaneDistance = 12f;
+    private const float LaneDistance = 12f;
+
+    // Hazard dekorasi milik desainer (barrier, mobil, laser) hanya diaktifkan
+    // kalau masih masuk akal untuk dilompati. Rintangan yang lebih tinggi dari
+    // ini tidak bisa dilewati dengan lompat standar sehingga dibiarkan sebagai
+    // hiasan kota agar run tetap bisa diselesaikan.
+    private const float MaxJumpableHazardHeight = 4.5f;
+    private const float MaxDecorativeHazardWidth = 30f;
+    private const float FloorTopY = FloorCenterY + FloorThickness * 0.5f;
+
+    private const float BoosterHeight = 2.1f;
+    private const float BoosterScale = 2.2f;
+    private const float BoosterCollectRadius = 5.5f;
+    private const float BoosterStartDistance = 24f;
+    private const float BoosterStartSpacing = 14f;
 
     private const int SegmentCopies = 2;
     private const float SegmentBehindBuffer = 40f;
@@ -53,6 +73,8 @@ public class NeonGameSceneAdapter : MonoBehaviour
     private int frontIndex;
     private Transform followPlayer;
     private bool tiling;
+    private GameObject coinTemplate;
+    private GameObject[] hazardTemplates;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -88,9 +110,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
 
     private void Start()
     {
-        // Semua pencarian objek dibatasi ke scene Game. GameObject.Find global
-        // bisa mengambil objek milik scene GameNeonCity yang sedang di-unload,
-        // sehingga koin/map yang dipakai justru map lama yang lalu hancur.
         Scene scene = gameObject.scene;
 
         GameObject environment = FindSceneObject(scene, EnvironmentName);
@@ -110,6 +129,7 @@ public class NeonGameSceneAdapter : MonoBehaviour
         {
             NeonRunnerCamera.Install(followPlayer);
             TunePlayer(followPlayer);
+            PlayerBoosterController.EnsureOnPlayer(followPlayer);
 
             // Pasang efek suara kejadian pemain tanpa mengubah skrip milik P1.
             if (followPlayer.GetComponent<NeonPlayerSfx>() == null)
@@ -120,14 +140,38 @@ public class NeonGameSceneAdapter : MonoBehaviour
                 followPlayer.gameObject.AddComponent<NeonSlideSfx>();
 
             Debug.Log("[NeonGameSceneAdapter] Player awal " + spawnPoint + ", rotasi " + followPlayer.eulerAngles +
-                      ". Kamera chase dipasang.", this);
+                      ". Kamera chase & booster controller dipasang.", this);
         }
 
-        DisableDecorativeHazards(scene);
-        BuildCoins(environment.transform, spawnPoint);
-        BuildHazards(environment.transform, spawnPoint);
-        BuildNeonRoadAssets(environment.transform, spawnPoint);
+        DisableDecorativeHazardsAndProps(scene, environment.transform);
+
+        float roadMinX;
+        float roadMaxX;
+        if (!MeasureRoadX(environment.transform, out roadMinX, out roadMaxX))
+        {
+            roadMinX = spawnPoint.x - 220f;
+            roadMaxX = spawnPoint.x + 380f;
+        }
+
+        // Pasang atmosfer URP (Bloom, Fog, Tonemapping) dan perkuat visual kota neon + Gapura + kilau koin.
         NeonAtmosphereRig.Install(scene);
+        BuildNeonRoadAssets(environment.transform, spawnPoint, roadMinX, roadMaxX);
+
+        // Pasang Parallax 3D setelah NeonEnvironmentEnricher dan sebelum BeginTiling,
+        // supaya gedung midground/background beserta aksen neonnya bergerak dengan kecepatan berbeda.
+        if (followPlayer != null)
+            NeonParallaxController.Install(environment.transform, followPlayer, roadMinX, roadMaxX);
+
+        int obstacleLayer = ResolveObstacleLayer();
+        LayerMask obstacleMask = obstacleLayer >= 0 ? (1 << obstacleLayer) : 0;
+
+        PrepareStaticCoinsAndTemplate(environment.transform);
+        SetupRandomObstacleSpawner(scene, obstacleLayer);
+        Physics.SyncTransforms();
+        SetupRandomCoinSpawner(scene, obstacleMask);
+        SetupBoosterSpawner(scene, obstacleMask);
+        InstallBoosterHud(scene);
+
         BeginTiling(environment.transform);
     }
 
@@ -143,7 +187,16 @@ public class NeonGameSceneAdapter : MonoBehaviour
         if (jump != null)
         {
             jump.JumpForce = PlayerJumpForce;
-            Debug.Log("[NeonGameSceneAdapter] Kekuatan lompat diatur ke " + PlayerJumpForce + ".", player);
+        }
+
+        // Lebar jalur map desainer adalah 12 m (marka & barrier ada di
+        // z = -12, 0, +12). PlayerMovement masih membawa nilai 3 m dari
+        // prototipe lama, sehingga pemain tidak pernah bisa pindah ke jalur
+        // kiri/kanan dan hazard di sana selalu terlewat (tembus).
+        PlayerMovement movement = player.GetComponent<PlayerMovement>();
+        if (movement != null)
+        {
+            movement.SetLaneDistance(LaneDistance);
         }
 
         Rigidbody body = player.GetComponent<Rigidbody>();
@@ -161,8 +214,7 @@ public class NeonGameSceneAdapter : MonoBehaviour
     // y = 0, sedangkan permukaan jalan (dan telapak kaki karakter) di y = 0.5.
     // Karena collider selalu terbenam, fisika mendorong pemain ke atas terus
     // menerus dan karakter terlihat melompat-lompat sendiri saat berlari.
-    // Di sini collider digeser naik sampai dasarnya pas menempel di jalan,
-    // tanpa mengubah posisi karakter maupun nilai di scene.
+    // Di sini collider digeser naik sampai dasarnya pas menempel di jalan.
     private static void AlignColliderToFloor(Transform player)
     {
         Collider collider = player.GetComponent<Collider>();
@@ -182,19 +234,75 @@ public class NeonGameSceneAdapter : MonoBehaviour
             sphere.center += Vector3.up * penetration;
 
         Physics.SyncTransforms();
-
-        Debug.Log("[NeonGameSceneAdapter] Collider pemain dinaikkan " + penetration.ToString("0.##") +
-                  " agar tidak terbenam di jalan (penyebab karakter melompat sendiri).", player);
     }
 
-    // Hazard yang ditempel ke properti dekorasi (barrier, mobil, laser hiasan)
-    // membuat pemain langsung Game Over hanya karena menyentuh pinggir jalan.
-    // Hazard buatan adapter ini selalu bernama "NeonHazard ..." sehingga
-    // komponen lain bisa dibedakan dan dimatikan.
-    private static void DisableDecorativeHazards(Scene scene)
+    private static void DisableDecorativeHazardsAndProps(Scene scene, Transform environment)
+    {
+        // 1. Matikan gerak/fisika dan collider padat pada mobil/barrier dekorasi
+        //    agar mobil tetap di tempat (tidak jatuh menembus lantai) dan tidak
+        //    menahan pemain secara fisik. Collider yang dipakai sebagai hazard
+        //    akan dibuat ulang di langkah 2 sesuai ukuran visualnya.
+        if (environment != null)
+        {
+            for (int i = 0; i < environment.childCount; i++)
+            {
+                Transform child = environment.GetChild(i);
+                if (child == null) continue;
+                string name = child.name;
+                if (name.StartsWith("Plane", System.StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.StartsWith("Street_4Lane", System.StringComparison.OrdinalIgnoreCase)) continue;
+
+                if (name.StartsWith("Barrier-", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Scifi_WidthLaser", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Tempra", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("GranFury", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("hydrant", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("StreetLight", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Tree", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Lane_Marking", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    MonoBehaviour[] scripts = child.GetComponentsInChildren<MonoBehaviour>(true);
+                    for (int s = 0; s < scripts.Length; s++)
+                    {
+                        if (scripts[s] != null && scripts[s].GetType().Name == "TrafficCar")
+                            scripts[s].enabled = false;
+                    }
+
+                    Rigidbody[] bodies = child.GetComponentsInChildren<Rigidbody>(true);
+                    for (int r = 0; r < bodies.Length; r++)
+                    {
+                        if (bodies[r] == null) continue;
+                        bodies[r].linearVelocity = Vector3.zero;
+                        bodies[r].angularVelocity = Vector3.zero;
+                        bodies[r].useGravity = false;
+                        bodies[r].isKinematic = true;
+                    }
+
+                    Collider[] cols = child.GetComponentsInChildren<Collider>(true);
+                    for (int c = 0; c < cols.Length; c++)
+                    {
+                        if (cols[c] != null) cols[c].enabled = false;
+                    }
+                }
+            }
+        }
+
+        // 2. Hidupkan kembali hazard dekorasi (barrier/mobil/laser yang memang
+        //    ditempeli komponen Hazard oleh desainer) dengan satu trigger box
+        //    seukuran visualnya. Sebelumnya hazard ini dimatikan total sehingga
+        //    pemain terlihat menembus rintangan tanpa memakai booster Tembus.
+        PrepareDecorativeHazards(scene);
+    }
+
+    // Hazard dekorasi memakai collider asli yang kecil/kasar (bahkan ada yang
+    // solid), jadi tidak bisa diandalkan. Di sini setiap hazard diberi satu
+    // BoxCollider trigger di root yang mengikuti bounds renderer-nya, sehingga
+    // tabrakan terjadi tepat saat pemain menyentuh rintangan yang terlihat.
+    private static void PrepareDecorativeHazards(Scene scene)
     {
         Hazard[] hazards = FindObjectsByType<Hazard>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-        int disabled = 0;
+        int activated = 0;
+        int scenery = 0;
 
         for (int i = 0; i < hazards.Length; i++)
         {
@@ -203,17 +311,76 @@ public class NeonGameSceneAdapter : MonoBehaviour
             if (hazard.gameObject.scene != scene) continue;
             if (hazard.gameObject.name.StartsWith(HazardName, System.StringComparison.Ordinal)) continue;
 
-            hazard.enabled = false;
-            disabled++;
+            if (PrepareDecorativeHazard(hazard)) activated++;
+            else scenery++;
         }
 
-        if (disabled > 0)
-            Debug.Log("[NeonGameSceneAdapter] " + disabled + " Hazard pada properti dekorasi dimatikan (hanya hazard neon yang aktif).", null);
+        Physics.SyncTransforms();
+
+        if (activated > 0 || scenery > 0)
+            Debug.Log("[NeonGameSceneAdapter] " + activated + " hazard dekorasi diaktifkan (trigger sesuai ukuran visual), " +
+                      scenery + " dekorasi dibiarkan sebagai hiasan.", null);
     }
 
-    // Scene GameNeonCity adalah alur lama (lari ke +Z, map diputar 90 derajat).
-    // Begitu scene Game dimuat, alur lama dihentikan dan scene-nya dibuang agar
-    // hanya map desainer yang tampil dan kamera chase tidak direbut.
+    private static bool PrepareDecorativeHazard(Hazard hazard)
+    {
+        Transform root = hazard.transform;
+        if (!TryGetVisualBounds(root, out Bounds bounds)) return false;
+
+        float heightAboveFloor = bounds.max.y - FloorTopY;
+        float widest = Mathf.Max(bounds.size.x, bounds.size.z);
+
+        // Terlalu tinggi untuk dilompati (atau terlalu besar) = hiasan kota,
+        // bukan rintangan. Ini mencegah game over yang tidak bisa dihindari.
+        if (heightAboveFloor < 0.3f || heightAboveFloor > MaxJumpableHazardHeight || widest > MaxDecorativeHazardWidth)
+            return false;
+
+        Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            if (colliders[i] != null) colliders[i].enabled = false;
+        }
+
+        BoxCollider box = root.GetComponent<BoxCollider>();
+        if (box == null) box = root.gameObject.AddComponent<BoxCollider>();
+
+        box.enabled = true;
+        box.isTrigger = true;
+        box.center = root.InverseTransformPoint(bounds.center);
+
+        Vector3 localSize = root.InverseTransformVector(bounds.size);
+        box.size = new Vector3(Mathf.Abs(localSize.x), Mathf.Abs(localSize.y), Mathf.Abs(localSize.z));
+
+        hazard.enabled = true;
+        return true;
+    }
+
+    private static bool TryGetVisualBounds(Transform root, out Bounds bounds)
+    {
+        bounds = new Bounds(root.position, Vector3.zero);
+        bool found = false;
+
+        Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Renderer renderer = renderers[i];
+            if (renderer == null || !renderer.enabled) continue;
+            if (!renderer.gameObject.activeInHierarchy) continue;
+
+            if (!found)
+            {
+                bounds = renderer.bounds;
+                found = true;
+            }
+            else
+            {
+                bounds.Encapsulate(renderer.bounds);
+            }
+        }
+
+        return found;
+    }
+
     private static void TakeOver()
     {
         NeonCityGameplay[] legacyDrivers = FindObjectsByType<NeonCityGameplay>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -241,16 +408,12 @@ public class NeonGameSceneAdapter : MonoBehaviour
 
         if (!game.IsValid() || !game.isLoaded) return;
 
-        // UIManager bisa saja sudah diarahkan ke GameNeonCity oleh alur lama;
-        // arahkan kembali ke scene Game supaya Restart tidak membuka map lama.
         UIManager[] managers = FindObjectsByType<UIManager>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         for (int i = 0; i < managers.Length; i++)
         {
             if (managers[i] != null) managers[i].SetGameScene(SceneName);
         }
 
-        // Alur lama mematikan kamera & lampu milik scene Game. Nyalakan lagi
-        // agar kamera chase punya sasaran.
         GameObject[] roots = game.GetRootGameObjects();
         for (int i = 0; i < roots.Length; i++)
         {
@@ -260,8 +423,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
         }
     }
 
-    // Jaga-jaga: alur lama bisa mematikan root "Main Camera" satu frame setelah
-    // TakeOver. Nyalakan kembali selama beberapa detik pertama.
     private static void WatchCameraRoot()
     {
         if (Time.unscaledTime > 5f) return;
@@ -286,9 +447,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
         return found != null ? found.transform : null;
     }
 
-    // GameObject.Find hanya mencari objek aktif dan bisa mengembalikan objek
-    // milik scene lain. Helper ini hanya melihat scene yang diminta, termasuk
-    // objek yang sedang nonaktif.
     private static GameObject FindSceneObject(Scene scene, string name)
     {
         if (!scene.IsValid() || !scene.isLoaded) return null;
@@ -332,35 +490,11 @@ public class NeonGameSceneAdapter : MonoBehaviour
             rear.minX = front.minX - segmentLength;
             rear.maxX = front.maxX - segmentLength;
 
-            ReactivateCoins(rear.root);
-
             frontIndex = rearIndex;
             rearIndex = (rearIndex + 1) % segments.Count;
         }
     }
 
-    // Koin yang sudah diambil dimatikan (SetActive false). Saat segmen peta
-    // didaur ulang ke depan, koin itu dinyalakan lagi agar lintasan tetap berisi.
-    private static void ReactivateCoins(Transform root)
-    {
-        NeonCoinPickup[] pickups = root.GetComponentsInChildren<NeonCoinPickup>(true);
-        for (int i = 0; i < pickups.Length; i++)
-        {
-            GameObject coin = pickups[i].gameObject;
-            if (!coin.activeSelf) coin.SetActive(true);
-        }
-
-        CoinWork[] coins = root.GetComponentsInChildren<CoinWork>(true);
-        for (int i = 0; i < coins.Length; i++)
-        {
-            GameObject coin = coins[i].gameObject;
-            if (!coin.activeSelf) coin.SetActive(true);
-        }
-    }
-
-    // Spawner lama menaruh koin/rintangan di sumbu +Z (map lama). Di map
-    // desainer pemain berlari ke -X, jadi spawner lama dimatikan sebelum Start
-    // agar tidak menumpuk objek di tempat yang salah.
     private static void DisableLegacySpawners(Scene scene)
     {
         TileSpawner[] tileSpawners = FindObjectsByType<TileSpawner>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -369,6 +503,7 @@ public class NeonGameSceneAdapter : MonoBehaviour
             if (tileSpawners[i] != null && tileSpawners[i].gameObject.scene == scene) tileSpawners[i].enabled = false;
         }
 
+        // Dinonaktifkan sementara sebelum Start(), lalu diaktifkan kembali lewat ConfigureRuntime(-X).
         CoinSpawner[] coinSpawners = FindObjectsByType<CoinSpawner>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         for (int i = 0; i < coinSpawners.Length; i++)
         {
@@ -385,8 +520,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
         if (tiles != null) tiles.SetActive(false);
     }
 
-    // Lantai lama hanya selebar jalur +Z (9 x 600), sehingga pemain jatuh saat
-    // mulai berlari ke arah -X. Ganti ukurannya agar menutup seluruh lintasan.
     private static void EnsureFloor(Scene scene)
     {
         GameObject floor = FindSceneObject(scene, FloorName);
@@ -411,29 +544,68 @@ public class NeonGameSceneAdapter : MonoBehaviour
         createdBox.size = new Vector3(FloorLength, FloorThickness, FloorWidth);
     }
 
-    // Koin desainer sudah tersusun rapi dan tegak di sepanjang jalan pada z yang
-    // sejajar jalur pemain; yang belum ada hanya trigger. Jadi visual koin yang
-    // ada langsung dijadikan koin interaktif, tanpa membuat salinan visual.
-    private void BuildCoins(Transform environment, Vector3 spawnPoint)
+    // Ambil visual koin bawaan map desainer sebagai template untuk CoinSpawner acak,
+    // lalu nonaktifkan koin statis bawaan agar spawn koin sepenuhnya dinamis & acak.
+    private void PrepareStaticCoinsAndTemplate(Transform environment)
     {
+        Transform sampleCoin = null;
         Transform[] children = environment.GetComponentsInChildren<Transform>(true);
-        int converted = 0;
 
         for (int i = 0; i < children.Length; i++)
         {
             Transform candidate = children[i];
-            if (!IsCoinVisualRoot(candidate, environment)) continue;
-            if (!MakeCollectible(candidate, spawnPoint)) continue;
-            converted++;
+            if (candidate == null) continue;
+
+            if (sampleCoin == null && IsCoinVisualRoot(candidate, environment))
+                sampleCoin = candidate;
+
+            if (candidate.name.StartsWith(CoinVisualPrefix, System.StringComparison.Ordinal) ||
+                candidate.name == CoinMarkerName ||
+                candidate.name.StartsWith(CoinMarkerName + " ("))
+            {
+                candidate.gameObject.SetActive(false);
+            }
         }
 
-        int fromMarkers = BuildCoinsFromMarkers(environment, spawnPoint);
+        if (sampleCoin != null)
+        {
+            coinTemplate = Instantiate(sampleCoin.gameObject, transform);
+            coinTemplate.name = "RuntimeCoinTemplate";
+            coinTemplate.transform.localPosition = Vector3.zero;
+            coinTemplate.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+            coinTemplate.transform.localScale = sampleCoin.lossyScale;
 
-        Debug.Log("[NeonGameSceneAdapter] Koin interaktif: " + converted + " visual + " +
-                  fromMarkers + " dari penanda 'coin'.", this);
+            Collider[] oldCols = coinTemplate.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < oldCols.Length; i++) Destroy(oldCols[i]);
 
-        if (converted + fromMarkers == 0)
-            Debug.LogWarning("[NeonGameSceneAdapter] Tidak ada koin yang bisa dibuat di scene " + SceneName + ".", this);
+            CoinWork legacyCoin = coinTemplate.GetComponent<CoinWork>();
+            if (legacyCoin != null) Destroy(legacyCoin);
+
+            NeonCoinPickup pickup = coinTemplate.GetComponent<NeonCoinPickup>();
+            if (pickup == null) pickup = coinTemplate.AddComponent<NeonCoinPickup>();
+            pickup.Configure(CoinCollectRadius);
+            pickup.ConfigurePoseReset(false);
+
+            coinTemplate.SetActive(false);
+        }
+        else
+        {
+            coinTemplate = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            coinTemplate.name = "RuntimeCoinTemplate";
+            coinTemplate.transform.SetParent(transform, false);
+            coinTemplate.transform.localScale = Vector3.one * 1.4f;
+
+            Collider col = coinTemplate.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+
+            Renderer rend = coinTemplate.GetComponent<Renderer>();
+            if (rend != null) rend.material.color = new Color(1f, 0.82f, 0.25f);
+
+            NeonCoinPickup pickup = coinTemplate.AddComponent<NeonCoinPickup>();
+            pickup.Configure(CoinCollectRadius);
+            pickup.ConfigurePoseReset(false);
+            coinTemplate.SetActive(false);
+        }
     }
 
     private static bool IsCoinVisualRoot(Transform candidate, Transform environment)
@@ -452,113 +624,99 @@ public class NeonGameSceneAdapter : MonoBehaviour
         return true;
     }
 
-    private static bool MakeCollectible(Transform coin, Vector3 spawnPoint)
+    private void SetupRandomCoinSpawner(Scene scene, LayerMask obstacleMask)
     {
-        if (coin == null) return false;
-        if ((coin.position - spawnPoint).sqrMagnitude < CoinSkipSpawnSqr) return false;
+        if (followPlayer == null || coinTemplate == null) return;
 
-        Collider[] colliders = coin.GetComponents<Collider>();
-        for (int i = 0; i < colliders.Length; i++)
+        CoinSpawner spawner = FindSpawnerInScene<CoinSpawner>(scene);
+        if (spawner == null)
         {
-            colliders[i].enabled = false;
+            GameObject systems = GetOrCreateSystemsObject(scene);
+            spawner = systems.AddComponent<CoinSpawner>();
         }
 
-        NeonCoinPickup pickup = coin.GetComponent<NeonCoinPickup>();
-        if (pickup == null) pickup = coin.gameObject.AddComponent<NeonCoinPickup>();
-
-        pickup.Configure(CoinCollectRadius);
-
-        return true;
+        spawner.ConfigureRuntime(
+            followPlayer,
+            coinTemplate,
+            CoinSpawner.SpawnAxis.NegativeX,
+            LaneDistance,
+            CoinHeight,
+            CoinSpacing,
+            CoinArcHeight,
+            24f,
+            190f,
+            14f,
+            28f,
+            25f,
+            obstacleMask,
+            2.5f);
     }
 
-    // Penanda "coin" milik desainer dipakai sebagai sumber posisi. Koin visual
-    // yang sudah ada di bawah penanda tetap dipakai; kalau penanda tidak punya
-    // koin visual, dibuatkan bola pengganti tepat di posisi penanda. Objek
-    // penanda tidak dihapus agar tidak ikut menghancurkan koin di bawahnya.
-    private int BuildCoinsFromMarkers(Transform environment, Vector3 spawnPoint)
+    private void SetupRandomObstacleSpawner(Scene scene, int obstacleLayer)
     {
-        List<Transform> markers = new List<Transform>();
-        Transform[] children = environment.GetComponentsInChildren<Transform>(true);
-        for (int i = 0; i < children.Length; i++)
+        if (followPlayer == null) return;
+
+        EnsureHazardTemplates(obstacleLayer);
+
+        ObstacleSpawner spawner = FindSpawnerInScene<ObstacleSpawner>(scene);
+        if (spawner == null)
         {
-            if (IsCoinMarker(children[i])) markers.Add(children[i]);
+            GameObject systems = GetOrCreateSystemsObject(scene);
+            spawner = systems.AddComponent<ObstacleSpawner>();
         }
 
-        int created = 0;
+        spawner.ConfigureRuntime(
+            followPlayer,
+            hazardTemplates,
+            ObstacleSpawner.SpawnAxis.NegativeX,
+            LaneDistance,
+            2,
+            HazardFirstDistance,
+            210f,
+            HazardMinGap,
+            HazardMaxGap,
+            25f);
+    }
 
-        for (int i = 0; i < markers.Count; i++)
+    private void SetupBoosterSpawner(Scene scene, LayerMask obstacleMask)
+    {
+        if (followPlayer == null) return;
+
+        BoosterSpawner spawner = FindSpawnerInScene<BoosterSpawner>(scene);
+        if (spawner == null)
         {
-            Transform marker = markers[i];
-            if (marker == null) continue;
-
-            // Sudah punya koin interaktif di bawahnya? Tidak perlu dibuat lagi.
-            if (marker.GetComponentInChildren<NeonCoinPickup>(true) != null) continue;
-
-            Vector3 position = marker.position;
-            if (position.y < CoinHeight) position.y = CoinHeight;
-
-            if ((position - spawnPoint).sqrMagnitude < CoinSkipSpawnSqr) continue;
-
-            GameObject coin = new GameObject(marker.name + " (koin)");
-            coin.transform.SetParent(marker, false);
-            coin.transform.position = position;
-
-            CreateFallbackVisual(coin.transform);
-
-            NeonCoinPickup pickup = coin.AddComponent<NeonCoinPickup>();
-            pickup.Configure(CoinCollectRadius);
-            created++;
+            GameObject systems = GetOrCreateSystemsObject(scene);
+            spawner = systems.AddComponent<BoosterSpawner>();
         }
 
-        return created;
+        spawner.ConfigureRuntime(
+            followPlayer,
+            BoosterSpawner.SpawnAxis.NegativeX,
+            LaneDistance,
+            BoosterHeight,
+            BoosterScale,
+            BoosterCollectRadius,
+            BoosterStartDistance,
+            BoosterStartSpacing,
+            190f,
+            48f,
+            85f,
+            25f,
+            obstacleMask);
     }
 
-    private static bool IsCoinMarker(Transform transform)
+    private static void InstallBoosterHud(Scene scene)
     {
-        if (transform.name != CoinMarkerName && !transform.name.StartsWith(CoinMarkerName + " (")) return false;
-        return transform.GetComponent<CoinWork>() == null;
+        GameObject hudPanel = FindSceneObject(scene, "HUDPanel");
+        if (hudPanel == null) hudPanel = FindSceneObject(scene, "Canvas");
+        if (hudPanel != null) BoosterHUD.Install(hudPanel.transform);
     }
 
-    private static void CreateFallbackVisual(Transform parent)
+    // Membuat 3 template rintangan neon 3D (Laser Gate, Cyber Barricade, Plasma Pylon)
+    // untuk di-spawn acak oleh ObstacleSpawner (menggantikan kotak ungu polos).
+    private void EnsureHazardTemplates(int obstacleLayer)
     {
-        Material goldRimMat = NeonVfxFactory.CreateLitMaterial(
-            new Color(1f, 0.78f, 0.16f), 0.85f, 0.88f,
-            new Color(1f, 0.75f, 0.15f), 1.4f);
-        Material coreMat = NeonVfxFactory.CreateEmissiveUnlitMaterial(
-            new Color(1f, 0.92f, 0.35f), 2.2f);
-        Material accentMat = NeonVfxFactory.CreateEmissiveUnlitMaterial(
-            new Color(0.15f, 0.96f, 1f), 2.0f);
-
-        GameObject visualRoot = new GameObject("Visual");
-        visualRoot.transform.SetParent(parent, false);
-
-        // Outer metallic gold disc
-        GameObject disc = CreateCleanPrimitive(PrimitiveType.Cylinder, "CoinDisc", visualRoot.transform,
-            Vector3.zero, new Vector3(0f, 0f, 90f), new Vector3(1.5f, 0.14f, 1.5f), goldRimMat);
-
-        // Inner bright core
-        CreateCleanPrimitive(PrimitiveType.Cylinder, "CoinCore", visualRoot.transform,
-            Vector3.zero, new Vector3(0f, 0f, 90f), new Vector3(0.95f, 0.18f, 0.95f), coreMat);
-
-        // Cyan energy diamond emblem across the coin face
-        CreateCleanPrimitive(PrimitiveType.Cube, "CoinEmblem", visualRoot.transform,
-            Vector3.zero, new Vector3(45f, 0f, 0f), new Vector3(0.32f, 0.55f, 0.55f), accentMat);
-
-        if (disc != null) disc.transform.localPosition = Vector3.zero;
-    }
-
-    // Rintangan neon 3D bervariasi dipasang runtime di jalur -X agar visual lebih
-    // kaya (Laser Gate, Cyber Roadblock, Plasma Pylon) sambil tetap mempertahankan
-    // ukuran BoxCollider trigger & nama "NeonHazard ..." untuk kompatibilitas penuh.
-    private void BuildHazards(Transform environment, Vector3 spawnPoint)
-    {
-        float minX;
-        float maxX;
-        if (!MeasureRoadX(environment, out minX, out maxX))
-        {
-            minX = spawnPoint.x - 600f;
-            maxX = spawnPoint.x;
-        }
+        if (hazardTemplates != null && hazardTemplates.Length == 3 && hazardTemplates[0] != null) return;
 
         Material darkMetalMat = NeonVfxFactory.CreateLitMaterial(
             new Color(0.08f, 0.10f, 0.16f), 0.78f, 0.65f,
@@ -577,61 +735,39 @@ public class NeonGameSceneAdapter : MonoBehaviour
         Material plasmaVioletMat = NeonVfxFactory.CreateEmissiveUnlitMaterial(
             new Color(0.92f, 0.18f, 1f), 2.8f);
 
-        int[][] patterns =
+        float centerY = FloorCenterY + FloorThickness * 0.5f + HazardHeight * 0.5f;
+
+        hazardTemplates = new GameObject[3];
+        for (int variant = 0; variant < 3; variant++)
         {
-            new[] { 0 },
-            new[] { 1 },
-            new[] { 2 },
-            new[] { 0, 2 },
-            new[] { 1 }
-        };
+            GameObject template = new GameObject(HazardName + "_Template_" + variant);
+            template.transform.SetParent(transform, false);
+            template.transform.position = new Vector3(0f, centerY, 0f);
+            template.transform.rotation = Quaternion.identity;
+            if (obstacleLayer >= 0) template.layer = obstacleLayer;
 
-        float floorTop = FloorCenterY + FloorThickness * 0.5f;
-        float centerY = floorTop + HazardHeight * 0.5f;
-        int created = 0;
-        int step = 0;
+            BoxCollider box = template.AddComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(HazardLength, HazardHeight, HazardDepth);
+            box.center = Vector3.zero;
 
-        for (float x = maxX - HazardStartOffset; x > minX; x -= HazardSpacing)
-        {
-            int[] lanes = patterns[step % patterns.Length];
-
-            for (int i = 0; i < lanes.Length; i++)
+            switch (variant)
             {
-                int lane = lanes[i];
-                int variant = (step + i) % 3;
-
-                GameObject hazard = new GameObject(HazardName + " " + step + "-" + lane);
-                hazard.transform.position = new Vector3(x, centerY, (lane - 1) * HazardLaneDistance);
-                hazard.transform.rotation = Quaternion.identity;
-                hazard.transform.SetParent(environment, true);
-
-                BoxCollider box = hazard.AddComponent<BoxCollider>();
-                box.isTrigger = true;
-                box.size = new Vector3(HazardLength, HazardHeight, HazardDepth);
-                box.center = Vector3.zero;
-
-                switch (variant)
-                {
-                    case 0:
-                        BuildLaserGateVisual(hazard.transform, darkMetalMat, trimSteelMat, laserMat, fieldMat, cyanAccentMat);
-                        break;
-                    case 1:
-                        BuildCyberBarricadeVisual(hazard.transform, darkMetalMat, trimSteelMat, warnAmberMat, laserMat);
-                        break;
-                    default:
-                        BuildPlasmaPylonVisual(hazard.transform, darkMetalMat, trimSteelMat, plasmaVioletMat, cyanAccentMat);
-                        break;
-                }
-
-                hazard.AddComponent<Hazard>();
-                created++;
+                case 0:
+                    BuildLaserGateVisual(template.transform, darkMetalMat, trimSteelMat, laserMat, fieldMat, cyanAccentMat);
+                    break;
+                case 1:
+                    BuildCyberBarricadeVisual(template.transform, darkMetalMat, trimSteelMat, warnAmberMat, laserMat);
+                    break;
+                default:
+                    BuildPlasmaPylonVisual(template.transform, darkMetalMat, trimSteelMat, plasmaVioletMat, cyanAccentMat);
+                    break;
             }
 
-            step++;
+            template.AddComponent<Hazard>();
+            template.SetActive(false);
+            hazardTemplates[variant] = template;
         }
-
-        if (created > 0)
-            Debug.Log("[NeonGameSceneAdapter] " + created + " hazard 3D neon bervariasi dipasang di lajur -X.", this);
     }
 
     private static void BuildLaserGateVisual(Transform root, Material darkMetal, Material trimSteel, Material laserMat, Material fieldMat, Material cyanMat)
@@ -639,25 +775,19 @@ public class NeonGameSceneAdapter : MonoBehaviour
         float halfH = HazardHeight * 0.5f;
         float halfW = HazardDepth * 0.5f - 0.35f;
 
-        // Twin emitter pylons on left & right of lane
         for (int side = -1; side <= 1; side += 2)
         {
             float z = side * halfW;
-            // Pedestal base
             CreateCleanPrimitive(PrimitiveType.Cube, "Base", root,
                 new Vector3(0f, -halfH + 0.22f, z), Vector3.zero, new Vector3(1.5f, 0.44f, 1.15f), darkMetal);
-            // Main upright emitter tower
             CreateCleanPrimitive(PrimitiveType.Cube, "Pylon", root,
                 new Vector3(0f, 0.05f, z), Vector3.zero, new Vector3(0.85f, HazardHeight - 0.1f, 0.72f), darkMetal);
-            // Metallic collar
             CreateCleanPrimitive(PrimitiveType.Cube, "Collar", root,
                 new Vector3(0f, -0.35f, z), Vector3.zero, new Vector3(1.02f, 0.28f, 0.88f), trimSteel);
-            // Glowing cyan emitter status cap
             CreateCleanPrimitive(PrimitiveType.Cube, "CapGlow", root,
                 new Vector3(0f, halfH + 0.04f, z), Vector3.zero, new Vector3(0.62f, 0.18f, 0.54f), cyanMat);
         }
 
-        // 3 horizontal plasma laser beams spanning the lane (along Z)
         float beamSpan = halfW * 2f - 0.4f;
         Renderer[] pulseList = new Renderer[3];
         float[] beamYs = { -0.72f, 0.0f, 0.72f };
@@ -670,7 +800,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
             pulseList[b] = beam.GetComponent<Renderer>();
         }
 
-        // Subtle translucent holographic barrier sheet between beams
         CreateCleanPrimitive(PrimitiveType.Cube, "HoloField", root,
             Vector3.zero, Vector3.zero, new Vector3(0.08f, HazardHeight - 0.55f, beamSpan), fieldMat);
 
@@ -687,13 +816,11 @@ public class NeonGameSceneAdapter : MonoBehaviour
         float halfH = HazardHeight * 0.5f;
         float fullW = HazardDepth - 0.2f;
 
-        // Heavy armored slanted barricade wall
         CreateCleanPrimitive(PrimitiveType.Cube, "BarricadeBase", root,
             new Vector3(0f, -halfH + 0.45f, 0f), Vector3.zero, new Vector3(2.2f, 0.9f, fullW), darkMetal);
         CreateCleanPrimitive(PrimitiveType.Cube, "BarricadeShield", root,
             new Vector3(0f, 0.15f, 0f), new Vector3(0f, 0f, -12f), new Vector3(0.95f, HazardHeight * 0.78f, fullW - 0.25f), darkMetal);
 
-        // Reinforced steel edge ribs
         for (int s = -1; s <= 1; s++)
         {
             CreateCleanPrimitive(PrimitiveType.Cube, "Rib_" + s, root,
@@ -701,13 +828,11 @@ public class NeonGameSceneAdapter : MonoBehaviour
                 new Vector3(0.55f, HazardHeight * 0.82f, 0.36f), trimSteel);
         }
 
-        // High-visibility glowing horizontal neon warning strips (front & back facing)
         CreateCleanPrimitive(PrimitiveType.Cube, "WarnStripUpper", root,
             new Vector3(0.52f, 0.55f, 0f), Vector3.zero, new Vector3(0.18f, 0.26f, fullW - 0.5f), amberMat);
         CreateCleanPrimitive(PrimitiveType.Cube, "WarnStripLower", root,
             new Vector3(0.75f, -0.35f, 0f), Vector3.zero, new Vector3(0.18f, 0.22f, fullW - 0.5f), magentaMat);
 
-        // Twin flashing warning beacons on top
         Renderer[] beacons = new Renderer[2];
         for (int i = 0; i < 2; i++)
         {
@@ -730,13 +855,11 @@ public class NeonGameSceneAdapter : MonoBehaviour
         float halfH = HazardHeight * 0.5f;
         float fullW = HazardDepth - 0.3f;
 
-        // Wide low cyber containment deck spanning the lane
         CreateCleanPrimitive(PrimitiveType.Cube, "Deck", root,
             new Vector3(0f, -halfH + 0.30f, 0f), Vector3.zero, new Vector3(2.4f, 0.6f, fullW), darkMetal);
         CreateCleanPrimitive(PrimitiveType.Cube, "DeckTrim", root,
             new Vector3(0f, -halfH + 0.62f, 0f), Vector3.zero, new Vector3(2.5f, 0.12f, fullW - 0.3f), cyanMat);
 
-        // Side energy projector prongs
         for (int side = -1; side <= 1; side += 2)
         {
             float z = side * (fullW * 0.42f);
@@ -744,7 +867,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
                 new Vector3(0f, -0.15f, z), new Vector3(side * 14f, 0f, 0f), new Vector3(0.95f, 1.85f, 0.55f), trimSteel);
         }
 
-        // Hovering spinning plasma core assembly in the center
         GameObject corePivot = new GameObject("PlasmaCorePivot");
         corePivot.transform.SetParent(root, false);
         corePivot.transform.localPosition = new Vector3(0f, 0.35f, 0f);
@@ -752,7 +874,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
         GameObject core = CreateCleanPrimitive(PrimitiveType.Cube, "PlasmaCore", corePivot.transform,
             Vector3.zero, new Vector3(45f, 45f, 45f), new Vector3(1.15f, 1.15f, 1.15f), plasmaMat);
 
-        // Horizontal plasma containment bars extending from core
         GameObject arcL = CreateCleanPrimitive(PrimitiveType.Cube, "PlasmaArcL", root,
             new Vector3(0f, 0.35f, -fullW * 0.22f), Vector3.zero, new Vector3(0.24f, 0.24f, fullW * 0.36f), plasmaMat);
         GameObject arcR = CreateCleanPrimitive(PrimitiveType.Cube, "PlasmaArcR", root,
@@ -771,17 +892,8 @@ public class NeonGameSceneAdapter : MonoBehaviour
         fx.pulseSpeed = 6.5f;
     }
 
-    // Delegasikan pembangunan asset jalan, gerbang, skyline, & prop neon ke NeonEnvironmentEnricher.
-    private void BuildNeonRoadAssets(Transform environment, Vector3 spawnPoint)
+    private void BuildNeonRoadAssets(Transform environment, Vector3 spawnPoint, float minX, float maxX)
     {
-        float minX;
-        float maxX;
-        if (!MeasureRoadX(environment, out minX, out maxX))
-        {
-            minX = spawnPoint.x - 560f;
-            maxX = spawnPoint.x + 20f;
-        }
-
         float floorTop = FloorCenterY + FloorThickness * 0.5f;
         NeonEnvironmentEnricher.Build(environment, spawnPoint, floorTop, minX, maxX);
     }
@@ -813,6 +925,34 @@ public class NeonGameSceneAdapter : MonoBehaviour
         }
 
         return go;
+    }
+
+    private static int ResolveObstacleLayer()
+    {
+        int layer = LayerMask.NameToLayer("Obstacle");
+        return layer >= 0 ? layer : 0;
+    }
+
+    private static T FindSpawnerInScene<T>(Scene scene) where T : Component
+    {
+        T[] found = FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        for (int i = 0; i < found.Length; i++)
+        {
+            if (found[i] != null && found[i].gameObject.scene == scene)
+                return found[i];
+        }
+        return null;
+    }
+
+    private static GameObject GetOrCreateSystemsObject(Scene scene)
+    {
+        GameObject existing = FindSceneObject(scene, "GameSystems");
+        if (existing != null) return existing;
+
+        GameObject systems = new GameObject("GameSystems");
+        if (scene.IsValid() && scene.isLoaded)
+            SceneManager.MoveGameObjectToScene(systems, scene);
+        return systems;
     }
 
     // Map desainer hanya sepanjang ~580 m, jadi salinan environment disambung

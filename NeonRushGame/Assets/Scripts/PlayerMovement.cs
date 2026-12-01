@@ -11,6 +11,18 @@ public class PlayerMovement : MonoBehaviour
     private int currentLane = 1;
     private bool canMove = true;
 
+    public float ForwardSpeed => forwardSpeed;
+    public float LaneDistance => laneDistance;
+    public int CurrentLane => currentLane;
+
+    // Dipakai NeonGameSceneAdapter agar lebar jalur pemain sama dengan lebar
+    // jalur map desainer (12 m). Nilai ini dulu 3 m (sisa prototipe) sehingga
+    // pemain tidak pernah sampai ke jalur kiri/kanan tempat hazard & booster.
+    public void SetLaneDistance(float value)
+    {
+        laneDistance = Mathf.Max(0.1f, value);
+    }
+
     void Start()
     {
         rb = GetComponent<Rigidbody>();
@@ -20,7 +32,8 @@ public class PlayerMovement : MonoBehaviour
 
     void Update()
     {
-        if (!canMove) return;
+        if (!canMove || Time.timeScale <= 0f) return;
+        if (GameManager.Instance != null && !GameManager.Instance.IsPlaying) return;
         // Pindah ke kiri
         if (Input.GetKeyDown(KeyCode.A) ||
             Input.GetKeyDown(KeyCode.LeftArrow))

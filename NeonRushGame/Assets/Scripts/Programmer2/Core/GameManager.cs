@@ -33,7 +33,9 @@ public class GameManager : MonoBehaviour
     public Transform Player => player;
     public DifficultyManager Difficulty => difficulty;
     public ScoreManager ScoreSystem => scoreManager;
-    public float Speed => difficulty != null ? difficulty.CurrentSpeed : fallbackSpeed;
+    public float SpeedMultiplier { get; private set; } = 1f;
+    public float BaseSpeed => difficulty != null ? difficulty.CurrentSpeed : fallbackSpeed;
+    public float Speed => BaseSpeed * Mathf.Max(0.1f, SpeedMultiplier);
     public int Coins { get; private set; }
     public int Score => scoreManager != null ? scoreManager.Score : 0;
     public float Distance => scoreManager != null ? scoreManager.Distance : 0f;
@@ -82,10 +84,16 @@ public class GameManager : MonoBehaviour
     {
         if (State == GameState.Playing) return;
 
+        SpeedMultiplier = 1f;
         Coins = 0;
         CoinsChanged?.Invoke(Coins);
         SetState(GameState.Playing);
         RunStarted?.Invoke();
+    }
+
+    public void SetSpeedMultiplier(float multiplier)
+    {
+        SpeedMultiplier = Mathf.Max(0.1f, multiplier);
     }
 
     public void Pause()
@@ -103,6 +111,7 @@ public class GameManager : MonoBehaviour
     public void EndGame()
     {
         if (State != GameState.Playing && State != GameState.Paused) return;
+        SpeedMultiplier = 1f;
         SetState(GameState.GameOver);
         RunEnded?.Invoke();
     }

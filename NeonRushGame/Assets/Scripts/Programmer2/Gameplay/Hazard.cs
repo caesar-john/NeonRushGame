@@ -14,6 +14,12 @@ public class Hazard : MonoBehaviour
     private Animator playerAnimator;
     private bool isProcessingHit;
 
+    private void OnEnable()
+    {
+        isProcessingHit = false;
+        playerAnimator = null;
+    }
+
     private void OnTriggerEnter(Collider other)
     {
         TryHit(other);
@@ -25,12 +31,21 @@ public class Hazard : MonoBehaviour
     }
 
     private void TryHit(Collider other)
-    { 
+    {
         if (other == null || !IsPlayer(other)) return;
 
-        Debug.Log("HAZARD TERDETEKSI: " + other.name);
-
         if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
+
+        // Booster Tembus (Abu-abu): pemain menembus rintangan tanpa terkena tabrakan.
+        PlayerBoosterController booster = null;
+        if (GameManager.Instance != null && GameManager.Instance.Player != null)
+        {
+            booster = GameManager.Instance.Player.GetComponentInParent<PlayerBoosterController>();
+        }
+        if (booster == null) booster = PlayerBoosterController.ActiveInstance;
+        if (booster != null && booster.IsPhaseActive) return;
+
+        Debug.Log("HAZARD TERDETEKSI: " + other.name);
 
         // Abaikan tabrakan jika pemain berhasil melompati rintangan.
         if (WasJumpedOver(other)) return;
@@ -53,26 +68,35 @@ public class Hazard : MonoBehaviour
             movement.StopMovement();
         }
 
-        // Jalankan animasi Falling.
+        // Jalankan animasi Falling (termasuk jika menabrak saat melompat).
         if (playerAnimator != null)
         {
             playerAnimator.SetTrigger("Hit");
+            if (playerAnimator.GetCurrentAnimatorStateInfo(0).IsName("Jump") &&
+                playerAnimator.HasState(0, Animator.StringToHash("Falling")))
+            {
+                playerAnimator.CrossFadeInFixedTime("Falling", 0.08f, 0);
+            }
         }
 
-        // Game Over akan dipanggil setelah animasi selesai.
+        // Game Over akan dipanggil setelah animasi selesai (dengan batas waktu aman).
         StartCoroutine(EndGameAfterFalling());
-
-        
     }
 
     private System.Collections.IEnumerator EndGameAfterFalling()
     {
         if (playerAnimator != null)
         {
-            yield return new WaitUntil(() =>
-                playerAnimator.GetCurrentAnimatorStateInfo(0).IsName("Falling")
-                && playerAnimator.GetCurrentAnimatorStateInfo(0).normalizedTime >= 1f
-            );
+            float elapsed = 0f;
+            const float maxWait = 1.5f;
+
+            while (elapsed < maxWait)
+            {
+                AnimatorStateInfo info = playerAnimator.GetCurrentAnimatorStateInfo(0);
+                if (info.IsName("Falling") && info.normalizedTime >= 0.95f) break;
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
         }
 
         if (endGameOnTouch && GameManager.Instance != null)

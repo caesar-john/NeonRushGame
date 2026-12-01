@@ -1,4 +1,4 @@
-using TMPro;
+﻿using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -1205,3 +1205,4 @@ public class NeonUITheme : MonoBehaviour
         rect.offsetMax = new Vector2(-padding, -padding);
     }
 }
+

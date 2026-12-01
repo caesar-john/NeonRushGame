@@ -4,6 +4,12 @@ using UnityEngine;
 
 public class ObstacleSpawner : MonoBehaviour
 {
+    public enum SpawnAxis
+    {
+        PositiveZ,
+        NegativeX
+    }
+
     [Serializable]
     public class ObstacleType
     {
@@ -15,7 +21,8 @@ public class ObstacleSpawner : MonoBehaviour
     [SerializeField] private Transform player;
     [SerializeField] private ObstacleType[] obstacleTypes = new ObstacleType[0];
 
-    [Header("Jalur")]
+    [Header("Arah & Jalur")]
+    [SerializeField] private SpawnAxis spawnAxis = SpawnAxis.PositiveZ;
     [SerializeField] private float laneWidth = 3f;
     [Range(1, 2)] [SerializeField] private int maxBlockedLanes = 2;
 
@@ -28,10 +35,53 @@ public class ObstacleSpawner : MonoBehaviour
 
     private readonly List<GameObject> activeObstacles = new List<GameObject>();
     private readonly int[] laneBuffer = { 0, 1, 2 };
-    private float nextSpawnZ;
+    private float nextSpawnCoord;
     private bool initialized;
+    private bool configuredAtRuntime;
+
+    public void ConfigureRuntime(
+        Transform targetPlayer,
+        GameObject[] prefabs,
+        SpawnAxis axis,
+        float laneDistance,
+        int maxBlocked,
+        float firstDistance,
+        float aheadDistance,
+        float minSpacing,
+        float maxSpacing,
+        float behindDistance)
+    {
+        player = targetPlayer;
+        spawnAxis = axis;
+        laneWidth = laneDistance;
+        maxBlockedLanes = Mathf.Clamp(maxBlocked, 1, 2);
+        firstObstacleDistance = firstDistance;
+        spawnAheadDistance = aheadDistance;
+        minGap = minSpacing;
+        maxGap = maxSpacing;
+        despawnBehindDistance = behindDistance;
+
+        if (prefabs != null && prefabs.Length > 0)
+        {
+            obstacleTypes = new ObstacleType[prefabs.Length];
+            for (int i = 0; i < prefabs.Length; i++)
+                obstacleTypes[i] = new ObstacleType { prefab = prefabs[i], weight = 1f };
+        }
+
+        configuredAtRuntime = true;
+        enabled = true;
+
+        ClearActiveObstacles();
+        InitializeSpawner();
+    }
 
     private void Start()
+    {
+        if (configuredAtRuntime && initialized) return;
+        InitializeSpawner();
+    }
+
+    private void InitializeSpawner()
     {
         if (player == null && GameManager.Instance != null) player = GameManager.Instance.Player;
         if (player == null)
@@ -47,7 +97,7 @@ public class ObstacleSpawner : MonoBehaviour
             return;
         }
 
-        nextSpawnZ = player.position.z + firstObstacleDistance;
+        nextSpawnCoord = GetForwardCoord(player.position) + GetDirectionSign() * firstObstacleDistance;
         initialized = true;
         FillAhead();
     }
@@ -66,19 +116,34 @@ public class ObstacleSpawner : MonoBehaviour
         RecycleBehind();
     }
 
-    private void FillAhead()
+    private float GetForwardCoord(Vector3 pos)
     {
-        float limit = player.position.z + spawnAheadDistance;
-        int guard = 0;
-
-        while (nextSpawnZ <= limit && guard++ < 100)
-        {
-            SpawnGroup(nextSpawnZ);
-            nextSpawnZ += UnityEngine.Random.Range(minGap, maxGap);
-        }
+        return spawnAxis == SpawnAxis.NegativeX ? pos.x : pos.z;
     }
 
-    private void SpawnGroup(float z)
+    private float GetDirectionSign()
+    {
+        return spawnAxis == SpawnAxis.NegativeX ? -1f : 1f;
+    }
+
+    private void FillAhead()
+    {
+        float dir = GetDirectionSign();
+        float limit = GetForwardCoord(player.position) + dir * spawnAheadDistance;
+        int guard = 0;
+        bool spawnedAny = false;
+
+        while (((dir > 0f && nextSpawnCoord <= limit) || (dir < 0f && nextSpawnCoord >= limit)) && guard++ < 100)
+        {
+            SpawnGroup(nextSpawnCoord);
+            nextSpawnCoord += dir * UnityEngine.Random.Range(minGap, maxGap);
+            spawnedAny = true;
+        }
+
+        if (spawnedAny) Physics.SyncTransforms();
+    }
+
+    private void SpawnGroup(float coord)
     {
         int blocked = UnityEngine.Random.Range(1, maxBlockedLanes + 1);
 
@@ -92,11 +157,16 @@ public class ObstacleSpawner : MonoBehaviour
             GameObject prefab = PickPrefab();
             if (prefab == null) continue;
 
-            float x = (laneBuffer[i] - 1) * laneWidth;
+            float lateral = (laneBuffer[i] - 1) * laneWidth;
+            Vector3 basePos = prefab.transform.position;
+            Vector3 spawnPos = spawnAxis == SpawnAxis.NegativeX
+                ? new Vector3(coord, basePos.y, lateral)
+                : new Vector3(lateral, basePos.y, coord);
+
             GameObject obstacle = PoolManager.Spawn(
                 prefab,
-                new Vector3(x, 0f, z),
-                Quaternion.identity,
+                spawnPos,
+                prefab.transform.rotation,
                 transform);
 
             if (obstacle != null) activeObstacles.Add(obstacle);
@@ -125,7 +195,8 @@ public class ObstacleSpawner : MonoBehaviour
 
     private void RecycleBehind()
     {
-        float minZ = player.position.z - despawnBehindDistance;
+        float playerCoord = GetForwardCoord(player.position);
+        float dir = GetDirectionSign();
 
         for (int i = activeObstacles.Count - 1; i >= 0; i--)
         {
@@ -137,12 +208,26 @@ public class ObstacleSpawner : MonoBehaviour
                 continue;
             }
 
-            if (go.transform.position.z < minZ)
+            float objCoord = GetForwardCoord(go.transform.position);
+            bool isBehind = dir > 0f
+                ? objCoord < playerCoord - despawnBehindDistance
+                : objCoord > playerCoord + despawnBehindDistance;
+
+            if (isBehind)
             {
                 PoolManager.Despawn(go);
                 activeObstacles.RemoveAt(i);
             }
         }
+    }
+
+    private void ClearActiveObstacles()
+    {
+        for (int i = activeObstacles.Count - 1; i >= 0; i--)
+        {
+            if (activeObstacles[i] != null) PoolManager.Despawn(activeObstacles[i]);
+        }
+        activeObstacles.Clear();
     }
 
     private static void Shuffle(int[] values)

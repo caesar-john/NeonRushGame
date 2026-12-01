@@ -14,6 +14,11 @@ public class NeonRunnerCamera : MonoBehaviour
     [SerializeField] private float lookAhead = 5f;
     [SerializeField] private float lookHeight = 2.5f;
     [SerializeField] private float heightSharpness = 10f;
+    [SerializeField] private float speedBoostFovBonus = 8f;
+
+    private Camera cachedCamera;
+    private float baseFov = 60f;
+    private bool fovCaptured;
 
     public static NeonRunnerCamera Install(Transform player)
     {
@@ -112,6 +117,24 @@ public class NeonRunnerCamera : MonoBehaviour
 
         transform.position = new Vector3(origin.x + backDistance, y, origin.z);
         transform.LookAt(LookPoint());
+
+        UpdateSpeedBoostFov();
+    }
+
+    private void UpdateSpeedBoostFov()
+    {
+        if (cachedCamera == null) cachedCamera = GetComponent<Camera>();
+        if (cachedCamera == null) return;
+
+        if (!fovCaptured)
+        {
+            baseFov = cachedCamera.fieldOfView;
+            fovCaptured = true;
+        }
+
+        PlayerBoosterController booster = PlayerBoosterController.ActiveInstance;
+        float targetFov = (booster != null && booster.IsSpeedActive) ? baseFov + speedBoostFovBonus : baseFov;
+        cachedCamera.fieldOfView = Mathf.Lerp(cachedCamera.fieldOfView, targetFov, 1f - Mathf.Exp(-6f * Time.deltaTime));
     }
 
     private Vector3 LookPoint()
