@@ -244,10 +244,11 @@ public class NeonGameSceneAdapter : MonoBehaviour
         //    akan dibuat ulang di langkah 2 sesuai ukuran visualnya.
         if (environment != null)
         {
-            for (int i = 0; i < environment.childCount; i++)
+            Transform[] children = environment.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
             {
-                Transform child = environment.GetChild(i);
-                if (child == null) continue;
+                Transform child = children[i];
+                if (child == null || child == environment) continue;
                 string name = child.name;
                 if (name.StartsWith("Plane", System.StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.StartsWith("Street_4Lane", System.StringComparison.OrdinalIgnoreCase)) continue;
@@ -325,7 +326,17 @@ public class NeonGameSceneAdapter : MonoBehaviour
     private static bool PrepareDecorativeHazard(Hazard hazard)
     {
         Transform root = hazard.transform;
-        if (!TryGetVisualBounds(root, out Bounds bounds)) return false;
+        Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            if (colliders[i] != null) colliders[i].enabled = false;
+        }
+
+        if (!TryGetVisualBounds(root, out Bounds bounds))
+        {
+            hazard.enabled = false;
+            return false;
+        }
 
         float heightAboveFloor = bounds.max.y - FloorTopY;
         float widest = Mathf.Max(bounds.size.x, bounds.size.z);
@@ -333,12 +344,9 @@ public class NeonGameSceneAdapter : MonoBehaviour
         // Terlalu tinggi untuk dilompati (atau terlalu besar) = hiasan kota,
         // bukan rintangan. Ini mencegah game over yang tidak bisa dihindari.
         if (heightAboveFloor < 0.3f || heightAboveFloor > MaxJumpableHazardHeight || widest > MaxDecorativeHazardWidth)
-            return false;
-
-        Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
-        for (int i = 0; i < colliders.Length; i++)
         {
-            if (colliders[i] != null) colliders[i].enabled = false;
+            hazard.enabled = false;
+            return false;
         }
 
         BoxCollider box = root.GetComponent<BoxCollider>();
@@ -576,10 +584,15 @@ public class NeonGameSceneAdapter : MonoBehaviour
             coinTemplate.transform.localScale = sampleCoin.lossyScale;
 
             Collider[] oldCols = coinTemplate.GetComponentsInChildren<Collider>(true);
-            for (int i = 0; i < oldCols.Length; i++) Destroy(oldCols[i]);
+            for (int i = 0; i < oldCols.Length; i++)
+            {
+                if (oldCols[i] == null) continue;
+                oldCols[i].enabled = false;
+                DestroyImmediate(oldCols[i]);
+            }
 
             CoinWork legacyCoin = coinTemplate.GetComponent<CoinWork>();
-            if (legacyCoin != null) Destroy(legacyCoin);
+            if (legacyCoin != null) DestroyImmediate(legacyCoin);
 
             NeonCoinPickup pickup = coinTemplate.GetComponent<NeonCoinPickup>();
             if (pickup == null) pickup = coinTemplate.AddComponent<NeonCoinPickup>();
@@ -596,7 +609,11 @@ public class NeonGameSceneAdapter : MonoBehaviour
             coinTemplate.transform.localScale = Vector3.one * 1.4f;
 
             Collider col = coinTemplate.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            if (col != null)
+            {
+                col.enabled = false;
+                DestroyImmediate(col);
+            }
 
             Renderer rend = coinTemplate.GetComponent<Renderer>();
             if (rend != null) rend.material.color = new Color(1f, 0.82f, 0.25f);
@@ -915,7 +932,14 @@ public class NeonGameSceneAdapter : MonoBehaviour
         go.transform.localScale = localScale;
 
         Collider col = go.GetComponent<Collider>();
-        if (col != null) Destroy(col);
+        if (col != null)
+        {
+            // Hapus langsung (bukan Destroy yang ditunda ke akhir frame) karena template
+            // di-Instantiate pada frame Start() yang sama; kalau ditunda, clone
+            // mewarisi collider solid yang menghalangi pemain saat booster Tembus aktif.
+            col.enabled = false;
+            DestroyImmediate(col);
+        }
 
         Renderer renderer = go.GetComponent<Renderer>();
         if (renderer != null && material != null)

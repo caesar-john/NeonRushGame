@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class Hazard : MonoBehaviour
@@ -11,6 +12,7 @@ public class Hazard : MonoBehaviour
     private Collider hazardCollider;
     private Collider HazardCollider => hazardCollider != null ? hazardCollider : (hazardCollider = GetComponent<Collider>());
 
+    private readonly HashSet<Collider> phasedColliders = new HashSet<Collider>();
     private Animator playerAnimator;
     private bool isProcessingHit;
 
@@ -18,16 +20,62 @@ public class Hazard : MonoBehaviour
     {
         isProcessingHit = false;
         playerAnimator = null;
+        phasedColliders.Clear();
     }
 
     private void OnTriggerEnter(Collider other)
     {
+        if (other == null || !IsPlayer(other)) return;
+
+        if (IsPhaseActiveFor(other))
+        {
+            phasedColliders.Add(other);
+            return;
+        }
+
         TryHit(other);
+    }
+
+    private void OnTriggerStay(Collider other)
+    {
+        if (other == null || !IsPlayer(other)) return;
+
+        if (IsPhaseActiveFor(other))
+        {
+            phasedColliders.Add(other);
+            return;
+        }
+
+        // Jika pemain masuk ke rintangan saat booster Tembus aktif lalu durasinya habis
+        // di tengah jalan, biarkan pemain keluar dengan aman dari rintangan ini.
+        if (phasedColliders.Contains(other)) return;
+
+        TryHit(other);
+    }
+
+    private void OnTriggerExit(Collider other)
+    {
+        if (other != null) phasedColliders.Remove(other);
     }
 
     private void OnCollisionEnter(Collision collision)
     {
         TryHit(collision.collider);
+    }
+
+    private static bool IsPhaseActiveFor(Collider other)
+    {
+        PlayerBoosterController booster = null;
+        if (GameManager.Instance != null && GameManager.Instance.Player != null)
+        {
+            booster = GameManager.Instance.Player.GetComponentInParent<PlayerBoosterController>();
+        }
+        if (booster == null && other != null)
+        {
+            booster = other.GetComponentInParent<PlayerBoosterController>();
+        }
+        if (booster == null) booster = PlayerBoosterController.ActiveInstance;
+        return booster != null && booster.IsPhaseActive;
     }
 
     private void TryHit(Collider other)
@@ -37,13 +85,11 @@ public class Hazard : MonoBehaviour
         if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
 
         // Booster Tembus (Abu-abu): pemain menembus rintangan tanpa terkena tabrakan.
-        PlayerBoosterController booster = null;
-        if (GameManager.Instance != null && GameManager.Instance.Player != null)
+        if (IsPhaseActiveFor(other))
         {
-            booster = GameManager.Instance.Player.GetComponentInParent<PlayerBoosterController>();
+            phasedColliders.Add(other);
+            return;
         }
-        if (booster == null) booster = PlayerBoosterController.ActiveInstance;
-        if (booster != null && booster.IsPhaseActive) return;
 
         Debug.Log("HAZARD TERDETEKSI: " + other.name);
 

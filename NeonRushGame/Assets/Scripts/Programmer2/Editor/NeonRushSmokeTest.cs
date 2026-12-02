@@ -146,7 +146,26 @@ public static class NeonRushSmokeTest
                 Check(gm.Coins > before, "Koin terambil otomatis saat pemain menyentuh (koin " + before + " -> " + gm.Coins + ")");
             }
 
-            if (gm != null && gm.Player != null) TeleportToNearestHazard(gm.Player);
+            if (gm != null && gm.Player != null)
+            {
+                PlayerBoosterController booster = PlayerBoosterController.EnsureOnPlayer(gm.Player);
+                if (booster != null) booster.Activate(BoosterType.Phase, 2.5f);
+                SessionState.SetFloat(DistKey, PrepareNeonHazardPhasePass(gm.Player));
+            }
+            AdvancePhase(10, now);
+        }
+        else if (phase == 10 && phaseElapsed > 0.9)
+        {
+            if (gm != null && gm.Player != null)
+            {
+                float targetPastX = SessionState.GetFloat(DistKey, 0f);
+                Check(gm.State == GameState.Playing, "Booster Tembus melewati NeonHazard tanpa Game Over: " + gm.State);
+                Check(gm.Player.position.x < targetPastX, "Pemain tidak nyangkut di NeonHazard saat booster Tembus aktif (x=" + gm.Player.position.x.ToString("0.0") + " < " + targetPastX.ToString("0.0") + ")");
+
+                PlayerBoosterController booster = PlayerBoosterController.EnsureOnPlayer(gm.Player);
+                if (booster != null) booster.ClearAll();
+                TeleportToNearestHazard(gm.Player);
+            }
             AdvancePhase(2, now);
         }
         else if (phase == 2 && phaseElapsed > 1.8)
@@ -276,15 +295,36 @@ public static class NeonRushSmokeTest
 
         Hazard[] hazards = Object.FindObjectsByType<Hazard>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
         bool has3dHazard = false;
+        int solidHazardColliders = 0;
         for (int i = 0; i < hazards.Length; i++)
         {
-            if (hazards[i] != null && hazards[i].transform.childCount > 0)
+            if (hazards[i] == null) continue;
+            if (hazards[i].transform.childCount > 0) has3dHazard = true;
+
+            Collider[] cols = hazards[i].GetComponentsInChildren<Collider>(true);
+            for (int c = 0; c < cols.Length; c++)
             {
-                has3dHazard = true;
-                break;
+                if (cols[c] != null && cols[c].enabled && !cols[c].isTrigger)
+                    solidHazardColliders++;
             }
         }
         Check(has3dHazard, "Hazard memakai visual 3D neon (bukan kotak ungu polos)");
+        Check(solidHazardColliders == 0, "Tidak ada collider solid (non-trigger) pada hazard aktif: " + solidHazardColliders);
+
+        int solidEnricherColliders = 0;
+        GameObject[] roots = SceneManager.GetSceneByName(SceneName).GetRootGameObjects();
+        for (int i = 0; i < roots.Length; i++)
+        {
+            if (roots[i] == null || !roots[i].name.StartsWith("Environment")) continue;
+            Transform enriched = roots[i].transform.Find("__NeonEnvironmentAssets");
+            if (enriched == null) continue;
+            Collider[] cols = enriched.GetComponentsInChildren<Collider>(true);
+            for (int c = 0; c < cols.Length; c++)
+            {
+                if (cols[c] != null && cols[c].enabled) solidEnricherColliders++;
+            }
+        }
+        Check(solidEnricherColliders == 0, "Tidak ada collider tertinggal pada __NeonEnvironmentAssets di semua segmen: " + solidEnricherColliders);
 
         BoosterItem[] boosters = Object.FindObjectsByType<BoosterItem>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
         Check(boosters.Length >= 3, "3 booster awal terpasang dekat start: " + boosters.Length);
@@ -379,6 +419,29 @@ public static class NeonRushSmokeTest
         if (nearest == null) return;
         Vector3 target = nearest.transform.position;
         TeleportPlayer(player, new Vector3(target.x, player.position.y, target.z));
+    }
+
+    private static float PrepareNeonHazardPhasePass(Transform player)
+    {
+        Hazard[] hazards = Object.FindObjectsByType<Hazard>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        Hazard target = null;
+        for (int i = 0; i < hazards.Length; i++)
+        {
+            if (hazards[i] != null && hazards[i].enabled && hazards[i].gameObject.name.StartsWith("NeonHazard"))
+            {
+                target = hazards[i];
+                break;
+            }
+        }
+
+        if (target == null) return player.position.x - 1f;
+
+        Vector3 hp = target.transform.position;
+        hp.z = player.position.z;
+        target.transform.position = hp;
+
+        TeleportPlayer(player, new Vector3(hp.x + 4f, player.position.y, player.position.z));
+        return hp.x - 2f;
     }
 
     private static void TeleportToNearestHazard(Transform player)

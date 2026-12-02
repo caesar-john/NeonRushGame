@@ -268,7 +268,11 @@ public class NeonParallaxController : MonoBehaviour
                 tower.transform.localScale = new Vector3(width, height, depth);
 
                 Collider col = tower.GetComponent<Collider>();
-                if (col != null) Destroy(col);
+                if (col != null)
+                {
+                    col.enabled = false;
+                    DestroyImmediate(col);
+                }
 
                 Renderer rend = tower.GetComponent<Renderer>();
                 if (rend != null && bodyMat != null)
@@ -285,7 +289,11 @@ public class NeonParallaxController : MonoBehaviour
                 strip.transform.localScale = new Vector3(0.85f, 0.025f, 0.04f);
 
                 Collider stripCol = strip.GetComponent<Collider>();
-                if (stripCol != null) Destroy(stripCol);
+                if (stripCol != null)
+                {
+                    stripCol.enabled = false;
+                    DestroyImmediate(stripCol);
+                }
 
                 Renderer stripRend = strip.GetComponent<Renderer>();
                 if (stripRend != null && accent != null)
