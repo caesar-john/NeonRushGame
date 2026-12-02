@@ -261,7 +261,11 @@ public class BoosterItem : MonoBehaviour
         go.transform.localScale = localScale;
 
         Collider col = go.GetComponent<Collider>();
-        if (col != null) Destroy(col);
+        if (col != null)
+        {
+            col.enabled = false;
+            DestroyImmediate(col);
+        }
 
         Renderer rend = go.GetComponent<Renderer>();
         if (rend != null && material != null) rend.sharedMaterial = material;

@@ -422,7 +422,11 @@ public class PlayerBoosterController : MonoBehaviour
             seg.transform.localScale = new Vector3(barLength, 0.12f, 0.14f);
 
             Collider col = seg.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            if (col != null)
+            {
+                col.enabled = false;
+                DestroyImmediate(col);
+            }
 
             Renderer rend = seg.GetComponent<Renderer>();
             if (rend != null) rend.sharedMaterial = mat;

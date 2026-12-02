@@ -650,7 +650,11 @@ public static class NeonEnvironmentEnricher
         go.transform.localScale = localScale;
 
         Collider col = go.GetComponent<Collider>();
-        if (col != null) Object.Destroy(col);
+        if (col != null)
+        {
+            col.enabled = false;
+            Object.DestroyImmediate(col);
+        }
 
         Renderer renderer = go.GetComponent<Renderer>();
         if (renderer != null && material != null)

@@ -9,18 +9,39 @@ public class Hazard : MonoBehaviour
     [SerializeField] private float jumpClearance = 0.25f;
 
     private Collider hazardCollider;
-    private Collider HazardCollider => hazardCollider != null ? hazardCollider : (hazardCollider = GetComponent<Collider>());
-
     private Animator playerAnimator;
     private bool isProcessingHit;
+
+    private Collider ResolveActiveCollider()
+    {
+        if (hazardCollider != null && hazardCollider.enabled) return hazardCollider;
+
+        Collider[] cols = GetComponents<Collider>();
+        for (int i = 0; i < cols.Length; i++)
+        {
+            if (cols[i] != null && cols[i].enabled)
+            {
+                hazardCollider = cols[i];
+                return hazardCollider;
+            }
+        }
+
+        return null;
+    }
 
     private void OnEnable()
     {
         isProcessingHit = false;
         playerAnimator = null;
+        hazardCollider = null;
     }
 
     private void OnTriggerEnter(Collider other)
+    {
+        TryHit(other);
+    }
+
+    private void OnTriggerStay(Collider other)
     {
         TryHit(other);
     }
@@ -30,20 +51,29 @@ public class Hazard : MonoBehaviour
         TryHit(collision.collider);
     }
 
+    private static bool IsPhaseActiveFor(Collider other)
+    {
+        PlayerBoosterController booster = null;
+        if (GameManager.Instance != null && GameManager.Instance.Player != null)
+        {
+            booster = GameManager.Instance.Player.GetComponentInParent<PlayerBoosterController>();
+        }
+        if (booster == null && other != null)
+        {
+            booster = other.GetComponentInParent<PlayerBoosterController>();
+        }
+        if (booster == null) booster = PlayerBoosterController.ActiveInstance;
+        return booster != null && booster.IsPhaseActive;
+    }
+
     private void TryHit(Collider other)
     {
         if (other == null || !IsPlayer(other)) return;
 
         if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
 
-        // Booster Tembus (Abu-abu): pemain menembus rintangan tanpa terkena tabrakan.
-        PlayerBoosterController booster = null;
-        if (GameManager.Instance != null && GameManager.Instance.Player != null)
-        {
-            booster = GameManager.Instance.Player.GetComponentInParent<PlayerBoosterController>();
-        }
-        if (booster == null) booster = PlayerBoosterController.ActiveInstance;
-        if (booster != null && booster.IsPhaseActive) return;
+        // Booster Tembus (Abu-abu): pemain menembus rintangan hanya selama durasi masih aktif.
+        if (IsPhaseActiveFor(other)) return;
 
         Debug.Log("HAZARD TERDETEKSI: " + other.name);
 
@@ -107,7 +137,7 @@ public class Hazard : MonoBehaviour
 
     private bool WasJumpedOver(Collider other)
     {
-        Collider own = HazardCollider;
+        Collider own = ResolveActiveCollider();
         if (own == null) return false;
 
         float playerBottom = other.bounds.min.y;
