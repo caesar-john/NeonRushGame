@@ -44,6 +44,8 @@ public class NeonHazardVisualFX : MonoBehaviour
 
         if (pulseRenderers != null && pulseRenderers.Length > 0)
         {
+            if (propBlock == null) propBlock = new MaterialPropertyBlock();
+
             float wave = 0.5f + 0.5f * Mathf.Sin(t * pulseSpeed + phaseOffset);
             float intensity = Mathf.Lerp(pulseMinIntensity, pulseMaxIntensity, wave);
             Color hdr = new Color(pulseBaseColor.r * intensity, pulseBaseColor.g * intensity, pulseBaseColor.b * intensity, 1f);

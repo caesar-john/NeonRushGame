@@ -21,21 +21,26 @@ public class BoosterSpawner : MonoBehaviour
     [SerializeField] private float boosterScale = 2.2f;
     [SerializeField] private float collectRadius = 5.5f;
 
-    [Header("3 Booster Dekat Start")]
+    [Header("Booster Awal")]
+    [SerializeField] private bool spawnStarterPack = false;
     [SerializeField] private float startBoosterFirstDistance = 24f;
     [SerializeField] private float startBoosterSpacing = 14f;
 
-    [Header("Spawn Random Selanjutnya")]
-    [SerializeField] private float firstRandomGap = 38f;
-    [SerializeField] private float spawnAheadDistance = 180f;
-    [SerializeField] private float minGap = 48f;
-    [SerializeField] private float maxGap = 85f;
+    [Header("Spawn Random Jarang")]
+    [SerializeField] private float firstRandomMinDistance = 70f;
+    [SerializeField] private float firstRandomMaxDistance = 130f;
+    [SerializeField] private float spawnAheadDistance = 380f;
+    [SerializeField] private float minGap = 165f;
+    [SerializeField] private float maxGap = 270f;
+    [Range(0.1f, 1f)] [SerializeField] private float spawnChance = 0.65f;
+    [SerializeField] private int maxConsecutiveSkips = 1;
     [SerializeField] private float despawnBehindDistance = 25f;
     [SerializeField] private float obstacleCheckRadius = 3f;
 
     private readonly List<GameObject> activeBoosters = new List<GameObject>();
     private readonly Queue<GameObject> pool = new Queue<GameObject>();
     private float nextSpawnCoord;
+    private int consecutiveSkips;
     private bool initialized;
     private bool configuredAtRuntime;
 
@@ -46,13 +51,15 @@ public class BoosterSpawner : MonoBehaviour
         float height,
         float visualScale,
         float pickupRadius,
-        float startDistance,
-        float startSpacing,
+        float firstMinDistance,
+        float firstMaxDistance,
         float aheadDistance,
         float minRandomGap,
         float maxRandomGap,
+        float spawnProbability,
         float behindDistance,
-        LayerMask obstacleMask)
+        LayerMask obstacleMask,
+        bool includeStarterPack = false)
     {
         player = targetPlayer;
         spawnAxis = axis;
@@ -60,13 +67,15 @@ public class BoosterSpawner : MonoBehaviour
         spawnHeight = height;
         boosterScale = visualScale;
         collectRadius = pickupRadius;
-        startBoosterFirstDistance = startDistance;
-        startBoosterSpacing = startSpacing;
+        firstRandomMinDistance = Mathf.Max(10f, firstMinDistance);
+        firstRandomMaxDistance = Mathf.Max(firstRandomMinDistance, firstMaxDistance);
         spawnAheadDistance = aheadDistance;
         minGap = minRandomGap;
-        maxGap = maxRandomGap;
+        maxGap = Mathf.Max(minGap, maxRandomGap);
+        spawnChance = Mathf.Clamp(spawnProbability, 0.1f, 1f);
         despawnBehindDistance = behindDistance;
         obstacleLayerMask = obstacleMask;
+        spawnStarterPack = includeStarterPack;
         configuredAtRuntime = true;
         enabled = true;
 
@@ -91,13 +100,22 @@ public class BoosterSpawner : MonoBehaviour
         }
 
         float startCoord = GetForwardCoord(player.position);
-        SpawnInitialStarterBoosters(startCoord);
-
         float dir = GetDirectionSign();
-        float lastStarterDistance = startBoosterFirstDistance + startBoosterSpacing * 2f;
-        nextSpawnCoord = startCoord + dir * (lastStarterDistance + firstRandomGap);
-        initialized = true;
+        consecutiveSkips = 0;
 
+        if (spawnStarterPack)
+        {
+            SpawnInitialStarterBoosters(startCoord);
+            float lastStarterDistance = startBoosterFirstDistance + startBoosterSpacing * 2f;
+            nextSpawnCoord = startCoord + dir * (lastStarterDistance + UnityEngine.Random.Range(minGap, maxGap));
+        }
+        else
+        {
+            float firstDistance = UnityEngine.Random.Range(firstRandomMinDistance, firstRandomMaxDistance);
+            nextSpawnCoord = startCoord + dir * firstDistance;
+        }
+
+        initialized = true;
         FillAhead();
     }
 
@@ -139,7 +157,17 @@ public class BoosterSpawner : MonoBehaviour
 
         while (((dir > 0f && nextSpawnCoord <= limit) || (dir < 0f && nextSpawnCoord >= limit)) && guard++ < 50)
         {
-            SpawnRandomBooster(nextSpawnCoord);
+            bool forceSpawn = activeBoosters.Count == 0 || consecutiveSkips >= maxConsecutiveSkips;
+            if (forceSpawn || UnityEngine.Random.value <= spawnChance)
+            {
+                SpawnRandomBooster(nextSpawnCoord);
+                consecutiveSkips = 0;
+            }
+            else
+            {
+                consecutiveSkips++;
+            }
+
             nextSpawnCoord += dir * UnityEngine.Random.Range(minGap, maxGap);
         }
     }

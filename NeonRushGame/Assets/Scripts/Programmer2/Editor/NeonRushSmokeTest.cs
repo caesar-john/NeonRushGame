@@ -163,8 +163,8 @@ public static class NeonRushSmokeTest
                 Check(gm.Player.position.x < targetPastX, "Pemain tidak nyangkut di NeonHazard saat booster Tembus aktif (x=" + gm.Player.position.x.ToString("0.0") + " < " + targetPastX.ToString("0.0") + ")");
 
                 PlayerBoosterController booster = PlayerBoosterController.EnsureOnPlayer(gm.Player);
-                if (booster != null) booster.ClearAll();
-                TeleportToNearestHazard(gm.Player);
+                if (booster != null) booster.Activate(BoosterType.Phase, 0.15f);
+                TeleportToBarrierOrHazard(gm.Player);
             }
             AdvancePhase(2, now);
         }
@@ -327,7 +327,39 @@ public static class NeonRushSmokeTest
         Check(solidEnricherColliders == 0, "Tidak ada collider tertinggal pada __NeonEnvironmentAssets di semua segmen: " + solidEnricherColliders);
 
         BoosterItem[] boosters = Object.FindObjectsByType<BoosterItem>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-        Check(boosters.Length >= 3, "3 booster awal terpasang dekat start: " + boosters.Length);
+        Check(boosters.Length >= 1 && boosters.Length <= 4, "Booster acak terpasang dengan jarak jarang: " + boosters.Length);
+        if (boosters.Length >= 2)
+        {
+            float minBoosterGap = float.PositiveInfinity;
+            for (int i = 0; i < boosters.Length; i++)
+            {
+                for (int j = i + 1; j < boosters.Length; j++)
+                {
+                    if (boosters[i] == null || boosters[j] == null) continue;
+                    float dx = Mathf.Abs(boosters[i].transform.position.x - boosters[j].transform.position.x);
+                    if (dx < minBoosterGap) minBoosterGap = dx;
+                }
+            }
+            Check(minBoosterGap >= 140f, "Jarak antar booster tidak menumpuk (min gap=" + minBoosterGap.ToString("0.0") + "m)");
+        }
+
+        int unguardedBarriers = 0;
+        for (int i = 0; i < roots.Length; i++)
+        {
+            if (roots[i] == null || !roots[i].name.StartsWith("Environment")) continue;
+            for (int c = 0; c < roots[i].transform.childCount; c++)
+            {
+                Transform child = roots[i].transform.GetChild(c);
+                if (child == null) continue;
+                if (!child.name.StartsWith("Barrier-", System.StringComparison.OrdinalIgnoreCase) &&
+                    !child.name.StartsWith("Scifi_WidthLaser", System.StringComparison.OrdinalIgnoreCase)) continue;
+                Hazard h = child.GetComponent<Hazard>();
+                BoxCollider b = child.GetComponent<BoxCollider>();
+                if (h == null || !h.enabled || b == null || !b.enabled || !b.isTrigger)
+                    unguardedBarriers++;
+            }
+        }
+        Check(unguardedBarriers == 0, "Semua barrier di jalan memiliki Hazard trigger aktif: " + unguardedBarriers);
 
         BoosterHUD boosterHud = Object.FindFirstObjectByType<BoosterHUD>();
         Check(boosterHud != null, "BoosterHUD terpasang di HUD");
@@ -444,21 +476,33 @@ public static class NeonRushSmokeTest
         return hp.x - 2f;
     }
 
-    private static void TeleportToNearestHazard(Transform player)
+    private static void TeleportToBarrierOrHazard(Transform player)
     {
         Hazard[] hazards = Object.FindObjectsByType<Hazard>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-        Hazard nearest = null;
-        float best = float.PositiveInfinity;
+        Hazard target = null;
         for (int i = 0; i < hazards.Length; i++)
         {
             if (hazards[i] == null || !hazards[i].enabled) continue;
-            float distance = (hazards[i].transform.position - player.position).sqrMagnitude;
-            if (distance >= best) continue;
-            best = distance;
-            nearest = hazards[i];
+            if (hazards[i].gameObject.name.StartsWith("Barrier-03 (5)"))
+            {
+                target = hazards[i];
+                break;
+            }
+        }
+        if (target == null)
+        {
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < hazards.Length; i++)
+            {
+                if (hazards[i] == null || !hazards[i].enabled) continue;
+                float distance = (hazards[i].transform.position - player.position).sqrMagnitude;
+                if (distance >= best) continue;
+                best = distance;
+                target = hazards[i];
+            }
         }
 
-        if (nearest == null) return;
+        if (target == null) return;
 
         MonoBehaviour[] behaviours = player.GetComponents<MonoBehaviour>();
         for (int i = 0; i < behaviours.Length; i++)
@@ -468,7 +512,9 @@ public static class NeonRushSmokeTest
             if (type == "PlayerMovement" || type == "PlayerJump") behaviours[i].enabled = false;
         }
 
-        TeleportPlayer(player, new Vector3(nearest.transform.position.x, player.position.y, nearest.transform.position.z));
+        Collider col = target.GetComponent<Collider>();
+        Vector3 hitCenter = (col != null && col.enabled) ? col.bounds.center : target.transform.position;
+        TeleportPlayer(player, new Vector3(hitCenter.x, player.position.y, hitCenter.z));
     }
 
     private static int HazardCount()

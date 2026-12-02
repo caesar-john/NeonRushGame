@@ -52,8 +52,14 @@ public class NeonGameSceneAdapter : MonoBehaviour
     private const float BoosterHeight = 2.1f;
     private const float BoosterScale = 2.2f;
     private const float BoosterCollectRadius = 5.5f;
-    private const float BoosterStartDistance = 24f;
-    private const float BoosterStartSpacing = 14f;
+    private const float BoosterFirstMinDistance = 70f;
+    private const float BoosterFirstMaxDistance = 130f;
+    private const float BoosterAheadDistance = 380f;
+    private const float BoosterMinGap = 165f;
+    private const float BoosterMaxGap = 270f;
+    private const float BoosterSpawnChance = 0.65f;
+    private const float RoadCorridorHalfWidth = 18f;
+    private const float MinDecorativeHazardDepthX = 0.9f;
 
     private const int SegmentCopies = 2;
     private const float SegmentBehindBuffer = 40f;
@@ -143,7 +149,10 @@ public class NeonGameSceneAdapter : MonoBehaviour
                       ". Kamera chase & booster controller dipasang.", this);
         }
 
-        DisableDecorativeHazardsAndProps(scene, environment.transform);
+        int obstacleLayer = ResolveObstacleLayer();
+        LayerMask obstacleMask = obstacleLayer >= 0 ? (1 << obstacleLayer) : 0;
+
+        DisableDecorativeHazardsAndProps(scene, environment.transform, obstacleLayer);
 
         float roadMinX;
         float roadMaxX;
@@ -161,9 +170,6 @@ public class NeonGameSceneAdapter : MonoBehaviour
         // supaya gedung midground/background beserta aksen neonnya bergerak dengan kecepatan berbeda.
         if (followPlayer != null)
             NeonParallaxController.Install(environment.transform, followPlayer, roadMinX, roadMaxX);
-
-        int obstacleLayer = ResolveObstacleLayer();
-        LayerMask obstacleMask = obstacleLayer >= 0 ? (1 << obstacleLayer) : 0;
 
         PrepareStaticCoinsAndTemplate(environment.transform);
         SetupRandomObstacleSpawner(scene, obstacleLayer);
@@ -236,12 +242,13 @@ public class NeonGameSceneAdapter : MonoBehaviour
         Physics.SyncTransforms();
     }
 
-    private static void DisableDecorativeHazardsAndProps(Scene scene, Transform environment)
+    private static void DisableDecorativeHazardsAndProps(Scene scene, Transform environment, int obstacleLayer)
     {
         // 1. Matikan gerak/fisika dan collider padat pada mobil/barrier dekorasi
         //    agar mobil tetap di tempat (tidak jatuh menembus lantai) dan tidak
-        //    menahan pemain secara fisik. Collider yang dipakai sebagai hazard
-        //    akan dibuat ulang di langkah 2 sesuai ukuran visualnya.
+        //    menahan pemain secara fisik. Untuk barrier/mobil di jalur jalan yang
+        //    belum dipasangi Hazard di scene, pasang Hazard otomatis agar tidak tembus
+        //    ketika booster Tembus sedang tidak aktif.
         if (environment != null)
         {
             Transform[] children = environment.GetComponentsInChildren<Transform>(true);
@@ -253,10 +260,13 @@ public class NeonGameSceneAdapter : MonoBehaviour
                 if (name.StartsWith("Plane", System.StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.StartsWith("Street_4Lane", System.StringComparison.OrdinalIgnoreCase)) continue;
 
-                if (name.StartsWith("Barrier-", System.StringComparison.OrdinalIgnoreCase) ||
+                bool isRoadObstacle =
+                    name.StartsWith("Barrier-", System.StringComparison.OrdinalIgnoreCase) ||
                     name.StartsWith("Scifi_WidthLaser", System.StringComparison.OrdinalIgnoreCase) ||
                     name.StartsWith("Tempra", System.StringComparison.OrdinalIgnoreCase) ||
-                    name.StartsWith("GranFury", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("GranFury", System.StringComparison.OrdinalIgnoreCase);
+
+                if (isRoadObstacle ||
                     name.StartsWith("hydrant", System.StringComparison.OrdinalIgnoreCase) ||
                     name.StartsWith("StreetLight", System.StringComparison.OrdinalIgnoreCase) ||
                     name.StartsWith("Tree", System.StringComparison.OrdinalIgnoreCase) ||
@@ -284,22 +294,29 @@ public class NeonGameSceneAdapter : MonoBehaviour
                     {
                         if (cols[c] != null) cols[c].enabled = false;
                     }
+
+                    if (isRoadObstacle &&
+                        child.parent == environment &&
+                        Mathf.Abs(child.position.z) <= RoadCorridorHalfWidth &&
+                        child.GetComponentInChildren<Hazard>(true) == null)
+                    {
+                        child.gameObject.AddComponent<Hazard>();
+                    }
                 }
             }
         }
 
-        // 2. Hidupkan kembali hazard dekorasi (barrier/mobil/laser yang memang
-        //    ditempeli komponen Hazard oleh desainer) dengan satu trigger box
-        //    seukuran visualnya. Sebelumnya hazard ini dimatikan total sehingga
-        //    pemain terlihat menembus rintangan tanpa memakai booster Tembus.
-        PrepareDecorativeHazards(scene);
+        // 2. Hidupkan kembali hazard jalan (barrier/mobil/laser) dengan satu trigger box
+        //    seukuran visualnya. Sebelumnya hanya sebagian barrier di scene yang punya
+        //    komponen Hazard sehingga sisanya selalu tembus walau booster sudah habis.
+        PrepareDecorativeHazards(scene, obstacleLayer);
     }
 
     // Hazard dekorasi memakai collider asli yang kecil/kasar (bahkan ada yang
     // solid), jadi tidak bisa diandalkan. Di sini setiap hazard diberi satu
     // BoxCollider trigger di root yang mengikuti bounds renderer-nya, sehingga
     // tabrakan terjadi tepat saat pemain menyentuh rintangan yang terlihat.
-    private static void PrepareDecorativeHazards(Scene scene)
+    private static void PrepareDecorativeHazards(Scene scene, int obstacleLayer)
     {
         Hazard[] hazards = FindObjectsByType<Hazard>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         int activated = 0;
@@ -312,7 +329,7 @@ public class NeonGameSceneAdapter : MonoBehaviour
             if (hazard.gameObject.scene != scene) continue;
             if (hazard.gameObject.name.StartsWith(HazardName, System.StringComparison.Ordinal)) continue;
 
-            if (PrepareDecorativeHazard(hazard)) activated++;
+            if (PrepareDecorativeHazard(hazard, obstacleLayer)) activated++;
             else scenery++;
         }
 
@@ -323,7 +340,7 @@ public class NeonGameSceneAdapter : MonoBehaviour
                       scenery + " dekorasi dibiarkan sebagai hiasan.", null);
     }
 
-    private static bool PrepareDecorativeHazard(Hazard hazard)
+    private static bool PrepareDecorativeHazard(Hazard hazard, int obstacleLayer)
     {
         Transform root = hazard.transform;
         Collider[] colliders = root.GetComponentsInChildren<Collider>(true);
@@ -349,6 +366,8 @@ public class NeonGameSceneAdapter : MonoBehaviour
             return false;
         }
 
+        if (obstacleLayer >= 0) root.gameObject.layer = obstacleLayer;
+
         BoxCollider box = root.GetComponent<BoxCollider>();
         if (box == null) box = root.gameObject.AddComponent<BoxCollider>();
 
@@ -356,7 +375,9 @@ public class NeonGameSceneAdapter : MonoBehaviour
         box.isTrigger = true;
         box.center = root.InverseTransformPoint(bounds.center);
 
-        Vector3 localSize = root.InverseTransformVector(bounds.size);
+        Vector3 worldSize = bounds.size;
+        worldSize.x = Mathf.Max(worldSize.x, MinDecorativeHazardDepthX);
+        Vector3 localSize = root.InverseTransformVector(worldSize);
         box.size = new Vector3(Mathf.Abs(localSize.x), Mathf.Abs(localSize.y), Mathf.Abs(localSize.z));
 
         hazard.enabled = true;
@@ -713,13 +734,15 @@ public class NeonGameSceneAdapter : MonoBehaviour
             BoosterHeight,
             BoosterScale,
             BoosterCollectRadius,
-            BoosterStartDistance,
-            BoosterStartSpacing,
-            190f,
-            48f,
-            85f,
+            BoosterFirstMinDistance,
+            BoosterFirstMaxDistance,
+            BoosterAheadDistance,
+            BoosterMinGap,
+            BoosterMaxGap,
+            BoosterSpawnChance,
             25f,
-            obstacleMask);
+            obstacleMask,
+            false);
     }
 
     private static void InstallBoosterHud(Scene scene)

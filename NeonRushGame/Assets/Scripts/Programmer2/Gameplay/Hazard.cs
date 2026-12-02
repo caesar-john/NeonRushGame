@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 public class Hazard : MonoBehaviour
@@ -10,52 +9,41 @@ public class Hazard : MonoBehaviour
     [SerializeField] private float jumpClearance = 0.25f;
 
     private Collider hazardCollider;
-    private Collider HazardCollider => hazardCollider != null ? hazardCollider : (hazardCollider = GetComponent<Collider>());
-
-    private readonly HashSet<Collider> phasedColliders = new HashSet<Collider>();
     private Animator playerAnimator;
     private bool isProcessingHit;
+
+    private Collider ResolveActiveCollider()
+    {
+        if (hazardCollider != null && hazardCollider.enabled) return hazardCollider;
+
+        Collider[] cols = GetComponents<Collider>();
+        for (int i = 0; i < cols.Length; i++)
+        {
+            if (cols[i] != null && cols[i].enabled)
+            {
+                hazardCollider = cols[i];
+                return hazardCollider;
+            }
+        }
+
+        return null;
+    }
 
     private void OnEnable()
     {
         isProcessingHit = false;
         playerAnimator = null;
-        phasedColliders.Clear();
+        hazardCollider = null;
     }
 
     private void OnTriggerEnter(Collider other)
     {
-        if (other == null || !IsPlayer(other)) return;
-
-        if (IsPhaseActiveFor(other))
-        {
-            phasedColliders.Add(other);
-            return;
-        }
-
         TryHit(other);
     }
 
     private void OnTriggerStay(Collider other)
     {
-        if (other == null || !IsPlayer(other)) return;
-
-        if (IsPhaseActiveFor(other))
-        {
-            phasedColliders.Add(other);
-            return;
-        }
-
-        // Jika pemain masuk ke rintangan saat booster Tembus aktif lalu durasinya habis
-        // di tengah jalan, biarkan pemain keluar dengan aman dari rintangan ini.
-        if (phasedColliders.Contains(other)) return;
-
         TryHit(other);
-    }
-
-    private void OnTriggerExit(Collider other)
-    {
-        if (other != null) phasedColliders.Remove(other);
     }
 
     private void OnCollisionEnter(Collision collision)
@@ -84,12 +72,8 @@ public class Hazard : MonoBehaviour
 
         if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
 
-        // Booster Tembus (Abu-abu): pemain menembus rintangan tanpa terkena tabrakan.
-        if (IsPhaseActiveFor(other))
-        {
-            phasedColliders.Add(other);
-            return;
-        }
+        // Booster Tembus (Abu-abu): pemain menembus rintangan hanya selama durasi masih aktif.
+        if (IsPhaseActiveFor(other)) return;
 
         Debug.Log("HAZARD TERDETEKSI: " + other.name);
 
@@ -153,7 +137,7 @@ public class Hazard : MonoBehaviour
 
     private bool WasJumpedOver(Collider other)
     {
-        Collider own = HazardCollider;
+        Collider own = ResolveActiveCollider();
         if (own == null) return false;
 
         float playerBottom = other.bounds.min.y;
